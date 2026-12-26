@@ -105,6 +105,99 @@ function paperChecks() {
   console.log('');
 }
 
+/** Another answer while the ranger is checking one: played on a real Room, with a ranger whose rulings we hand out. */
+async function swapChecks() {
+  console.log('🧭 Swapping answers while the ranger checks');
+  const { Room } = require('../server/room');
+  const { Category } = require('../server/answers');
+  const { answerKey } = require('../server/util');
+  const rooms = [];
+  const setup = (settings = {}) => {
+    const evs = [], hints = [], asked = new Map();
+    const hub = {
+      io: { to: (to) => ({ emit: (name, d) => { if (name === 'ev') evs.push(d); if (name === 'hint') hints.push({ to, ...d }); } }), sockets: { sockets: new Map() } },
+      ai: { enabled: false },
+      questions: {
+        canJudge: () => true,
+        judge: (cat, text) => {
+          const k = answerKey(text);
+          if (!asked.has(k)) { let res; const p = new Promise((r) => { res = r; }); asked.set(k, { p, rule: (v) => { p.settled = v; res(v); return sleep(5); } }); }
+          return asked.get(k).p;
+        },
+        judgedSync: (cat, text) => asked.get(answerKey(text))?.p.settled || null,
+      },
+    };
+    const room = new Room(hub, { code: 'TEST', settings: { mode: 'classic', lives: 3, fuseSec: 10, ...settings } });
+    rooms.push(room);
+    const join = (id) => room.addHuman({ id, name: id, equipped: {}, rating: 1000 }, { id: 's-' + id, join() {}, emit() {}, data: {} });
+    const ann = join('Ann'), bob = join('Bob');
+    room.startGame('Ann');
+    room.clearAllTimers();
+    const g = room.game;
+    g.token = null;
+    g.category = new Category({ id: 'swap', prompt: 'Name a cheese', golden: { answer: 'Schabziger' }, tiers: { kindling: ['Cheddar', 'Brie', 'Gouda'], trailhead: ['Feta', 'Edam'], backcountry: ['Manchego'], deepwoods: ['Epoisses'] } });
+    room.startTurn('Ann');
+    const say = (text) => { ann.lastSubmit = 0; room.handleSubmit('Ann', text); return sleep(5); };
+    const seen = (type, text) => evs.filter((e) => e.type === type && (text === undefined || e.text === text || e.answer === text)).length;
+    return { room, g, evs, hints, asked, ann, bob, say, seen };
+  };
+
+  let t = setup();
+  await t.say('Wensleydale');
+  await t.say('Wensleydale');
+  ok(t.g.stage === 'judging' && t.seen('judging') === 1, 'hitting Enter twice on one answer asks the ranger once');
+  await t.say('Halloumi');
+  ok(t.g.stage === 'judging' && t.g.turn.check.text === 'Halloumi', 'another unmapped answer takes the first one\'s place');
+  await t.asked.get(answerKey('Wensleydale')).rule({ valid: true, tier: 'deepwoods' });
+  ok(!t.seen('accept') && t.g.turn.pid === 'Ann', 'a late "yes" to the replaced answer changes nothing');
+  await t.asked.get(answerKey('Halloumi')).rule({ valid: true, tier: 'backcountry' });
+  ok(t.seen('accept', 'Halloumi') === 1 && t.g.turn.pid === 'Bob', 'the new answer is the one that counts');
+
+  t = setup();
+  await t.say('Wensleydale');
+  await sleep(120);
+  const left = t.g.turn.paused;
+  await t.say('Cheddar');
+  ok(t.seen('accept', 'Cheddar') === 1 && t.g.turn.pid === 'Bob' && t.g.stage === 'turn', 'an answer on the map goes straight in');
+  await t.asked.get(answerKey('Wensleydale')).rule({ valid: false });
+  ok(!t.seen('reject') && t.g.turn.pid === 'Bob' && left > 9000, 'a late "no" is never heard by the next camper');
+  ok(t.ann.fastestMs >= 120, 'time spent thinking of the new answer counts against Quick feet');
+
+  t = setup();
+  t.room.relayTyping('Ann', 'Wensleyda');
+  await t.say('Wensleydale');
+  await sleep(300);
+  ok(t.asked.size === 1, 'a half-typed word is not checked once the whole one is in');
+
+  t = setup();
+  t.g.usedEntries.add(t.g.category.match('Brie').entry.id);
+  await t.say('Wensleydale');
+  await t.say('Brie');
+  ok(t.seen('reject', 'Brie') === 1 && t.g.stage === 'judging' && t.g.turn.check.text === 'Wensleydale', 'an answer already hiked is refused without costing the running check');
+  await t.asked.get(answerKey('Wensleydale')).rule({ valid: true, tier: 'deepwoods' });
+  ok(t.seen('accept', 'Wensleydale') === 1, '…and the first answer still counts');
+
+  t = setup();
+  for (const a of ['Wensleydale', 'Halloumi', 'Paneer', 'Quark', 'Mizithra']) await t.say(a);
+  ok(t.g.stage === 'turn' && !t.g.turn.paused && t.seen('judging') === 3 && t.g.turn.check.text === 'Mizithra', 'swapping can\'t hold the fuse for ever: after three stops it burns while the ranger checks');
+  ok(t.hints.some((h) => h.to === 's-Ann' && h.status === 'checking' && h.text === 'Mizithra'), 'the holder is told a check is running even then');
+  await t.asked.get(answerKey('Quark')).rule({ valid: true, tier: 'trailhead' });
+  ok(!t.seen('accept'), 'swapping works the same with the fuse burning');
+  await t.asked.get(answerKey('Mizithra')).rule({ valid: false, why: 'test' });
+  ok(t.seen('reject', 'Mizithra') === 1 && !t.g.turn.check, 'the last answer gets its ruling');
+  await t.say('Quark');
+  ok(t.seen('accept', 'Quark') === 1, 'a replaced answer can be sent again, and the ranger remembers the ruling');
+
+  t = setup();
+  await t.say('Wensleydale');
+  t.room.relayTyping('Ann', 'Gouda');
+  ok(t.hints.at(-1)?.answer === 'Gouda', 'the answer tag keeps working while the ranger checks');
+  t.room.relayTyping('Ann', 'Wensleydale');
+  ok(t.hints.at(-1)?.status === 'checking', '…and says so when the box holds the answer being checked');
+  for (const r of rooms) { r.destroyed = true; r.clearAllTimers(); }
+  console.log('');
+}
+
 /** Things a browser shouldn't be able to break. */
 async function sturdyChecks(tokenOdds) {
   console.log('\n🪵 Sturdiness');
@@ -167,6 +260,7 @@ async function tokenChecks() {
 async function main() {
   console.log(`🦌 New Folder 5 self-test against ${BASE}\n`);
   paperChecks();
+  await swapChecks();
 
   const status = await fetch(`${BASE}/api/status`).then((r) => r.json());
   ok(status.krillion.prompts > 0, `Krillion bank loaded: ${status.krillion.prompts} prompts / ${status.krillion.days} days`);

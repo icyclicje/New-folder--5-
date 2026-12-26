@@ -95,7 +95,7 @@ With `ANTHROPIC_API_KEY` set, Claude (`claude-opus-5-6` by default) builds the c
 4. Wikidata or Wikipedia lists add the long tail, and Claude strikes out anything they got wrong.
 5. Questions about recent or niche things (a channel's videos, this year's releases) use web search.
 
-**Refereeing.** Any answer that isn't on the map gets checked live, on every kind of category, usually in under 2 seconds. If it's wrong, the ranger says why. If the ranger can't be reached, it says so, and the answer isn't remembered as wrong.
+**Refereeing.** Any answer that isn't on the map gets checked live, on every kind of category, usually in under 2 seconds. If it's wrong, the ranger says why. If the ranger can't be reached, it says so, and the answer isn't remembered as wrong. Hitting Enter with another answer while a check is running swaps it in. An answer that can't count (already hiked, too common) doesn't cancel the check.
 
 **If something is wrong with the key** (missing, rejected, out of credit), the home page says so and the game carries on with the free sources.
 

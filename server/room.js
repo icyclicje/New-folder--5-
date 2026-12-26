@@ -413,7 +413,7 @@ class Room {
     if (text.length < (paid ? 4 : 3)) return;
     const turn = g.turn;
     this._prejudgeT = this.setT(() => {
-      if (this.game !== g || g.turn !== turn || g.stage !== 'turn') return;
+      if (this.game !== g || g.turn !== turn || (g.stage !== 'turn' && g.stage !== 'judging') || this.isChecking(text)) return;
       if (this.matchSafe(text)) return; // already on the list
       const limit = paid ? 3 : 5; // (settled ones are remembered)
       turn.prejudged = (turn.prejudged || 0) + 1;
@@ -446,7 +446,8 @@ class Room {
    */
   sendHint(pid, text) {
     const g = this.game;
-    if (!this.settings.liveHints || !g?.category || g.stage !== 'turn') return;
+    if (!this.settings.liveHints || !g?.category || (g.stage !== 'turn' && g.stage !== 'judging')) return;
+    if (this.isChecking(text)) return this.emitHint(pid, { text, status: 'checking', sent: true });
     if (answerKey(text).length < 2) return this.emitHint(pid, { text, status: 'none' });
     const m = this.matchSafe(text);
     if (!m) {
@@ -551,7 +552,7 @@ class Room {
     this.clearT(g.turnTimer);
     const total = this.turnFuseMs();
     const hidden = MODES[this.settings.mode].fuse === 'hidden';
-    g.turn = { pid, id: ++g.turnSeq, startedAt: Date.now(), endsAt: Date.now() + total, totalMs: total, hidden, judgeCount: 0, paused: null };
+    g.turn = { pid, id: ++g.turnSeq, startedAt: Date.now(), endsAt: Date.now() + total, totalMs: total, hidden, judgeCount: 0, paused: null, check: null };
     g.stage = 'turn';
     p.wrong = [];
     const turnId = g.turn.id;
@@ -562,21 +563,61 @@ class Room {
     this.maybeSpeculateEcho();
   }
 
+  /**
+   * The holder hit Enter. While the ranger is still checking one answer, another one takes its place, as long as the
+   * new one could count: an answer that's already hiked, too common or known to be wrong is refused without costing
+   * the holder the check that's under way.
+   */
   handleSubmit(pid, raw) {
     const g = this.game;
-    if (!g || g.stage !== 'turn' || g.turn?.pid !== pid) return;
+    if (!g || (g.stage !== 'turn' && g.stage !== 'judging') || g.turn?.pid !== pid) return;
     const p = this.players.get(pid);
     const text = cleanText(String(raw ?? ''), LIMITS.answerMax);
     if (!p || !text) return;
     const now = Date.now();
     if (now - (p.lastSubmit || 0) < 120) return;
     p.lastSubmit = now;
+    if (this.isChecking(text)) return; // that's the one the ranger is looking at
+    this.clearT(this._prejudgeT); // no point asking about the half-typed version any more
     const m = this.matchSafe(text);
     if (m) return this.resolveMatch(p, text, m.entry, { fuzzy: m.fuzzy });
     if (!this.canJudge()) return this.reject(p, text, 'unknown');
+    const ruling = this.hub.questions.judgedSync(g.category, text);
+    if (g.turn.check && ruling && !ruling.valid) return this.rule(p, text, ruling);
+    this.dropCheck(p);
     // each check stops the clock, so after three of them the rest run against the fuse (a right answer still counts)
-    if (g.turn.judgeCount < 3 || this.hub.questions.judgedSync(g.category, text)) return this.judge(p, text);
+    if (g.turn.judgeCount < 3 || ruling) return this.judge(p, text);
     this.judgeOnTheRun(p, text);
+  }
+
+  /** Is this the answer the ranger is checking right now? */
+  isChecking(text) {
+    const c = this.game?.turn?.check;
+    return !!c && (c.text === text || (!!c.key && c.key === answerKey(text)));
+  }
+
+  /** The holder has a better idea: forget the running check (its ruling is still remembered for later). */
+  dropCheck(p) {
+    const g = this.game;
+    if (!g.turn.check) return;
+    g.turn.check = null;
+    // they were thinking, not waiting, so that time does count against a quick answer
+    if (g.stage === 'judging') this.resumeClock(p, { waited: false });
+  }
+
+  /** A check that stopped the clock is over: the fuse burns on from where it was. */
+  resumeClock(p, { waited = true } = {}) {
+    const g = this.game;
+    const turn = g.turn;
+    const pausedFor = Date.now() - turn.pausedAt;
+    if (g.roundFuseEndsAt) g.roundFuseEndsAt += pausedFor;
+    const remain = Math.max(1500, turn.paused);
+    if (waited) turn.startedAt += pausedFor; // waiting for the ranger doesn't count against a quick answer
+    turn.endsAt = Date.now() + remain;
+    turn.paused = null;
+    g.stage = 'turn';
+    g.turnTimer = this.setT(() => this.onFuse(turn.id), remain);
+    this.emitEv('resume', { pid: p.id, turnId: turn.id, remainingMs: remain, totalMs: turn.totalMs });
   }
 
   canJudge() {
@@ -588,16 +629,21 @@ class Room {
   async judgeOnTheRun(p, text) {
     const g = this.game;
     const turn = g.turn;
+    const check = turn.check = { text, key: answerKey(text) };
     turn.judgeCount++;
+    this.emitHint(p.id, { text, status: 'checking', sent: true, start: true });
+    this.emitState();
     let verdict;
     try { verdict = await this.hub.questions.judge(g.category, text); } catch { verdict = { valid: false, unsure: true }; }
-    if (!this.inPlay(g) || g.turn !== turn || g.stage !== 'turn') return;
+    if (!this.inPlay(g) || g.turn !== turn || g.stage !== 'turn' || turn.check !== check) return;
+    turn.check = null;
     this.rule(p, text, verdict);
   }
 
   async judge(p, text) {
     const g = this.game;
     const turn = g.turn;
+    const check = turn.check = { text, key: answerKey(text) };
     turn.judgeCount++;
     const remaining = Math.max(0, turn.endsAt - Date.now());
     this.clearT(g.turnTimer);
@@ -610,16 +656,9 @@ class Room {
     // usually already settled by the typing pre-check → effectively instant
     try { verdict = await this.hub.questions.judge(g.category, text); }
     catch { verdict = { valid: false, unsure: true }; }
-    if (!this.inPlay(g) || g.turn !== turn || g.stage !== 'judging') return;
-    const pausedFor = Date.now() - turn.pausedAt;
-    if (g.roundFuseEndsAt) g.roundFuseEndsAt += pausedFor;
-    const remain = Math.max(1500, turn.paused);
-    turn.startedAt += pausedFor; // waiting for the ranger doesn't count against a quick answer
-    turn.endsAt = Date.now() + remain;
-    turn.paused = null;
-    g.stage = 'turn';
-    g.turnTimer = this.setT(() => this.onFuse(turn.id), remain);
-    this.emitEv('resume', { pid: p.id, turnId: turn.id, remainingMs: remain, totalMs: turn.totalMs });
+    if (!this.inPlay(g) || g.turn !== turn || g.stage !== 'judging' || turn.check !== check) return; // the turn is over, or another answer took its place
+    turn.check = null;
+    this.resumeClock(p);
     this.rule(p, text, verdict);
   }
 
@@ -657,6 +696,7 @@ class Room {
     if (!g.token && TIER_BY_KEY[entry.tier].rank < this.minTierRank()) return this.reject(p, text, 'too-common', { answer: entry.name, tier: entry.tier });
 
     // ✔ accepted
+    this.dropCheck(p);
     this.clearT(g.turnTimer);
     g.usedEntries.add(entry.id);
     g.usedBy.set(entry.id, p.id);

@@ -805,7 +805,7 @@ body.token .life.lost .ic { color: #5e3a04; opacity: .8; }
   .podium-moose, .gear { display: none; } .podium .step { width: 104px; } .podium .step .camper, .podium .p1 .camper { width: 76px; margin-bottom: -16px; }
   .modal-backdrop { padding: 18px 10px; } .modal-body { padding: 14px 13px 18px; } .chip-btn span { max-width: 30vw; }
   .token-note { grid-template-columns: 84px 1fr; } .token-found .coin { width: 190px; } .k-adv { grid-template-columns: 1fr 1fr; } .k-adv .field:first-child { grid-column: 1 / -1; }
-  .toasts { bottom: 128px; }
+  .toasts { bottom: 164px; } /* clear of the answer tag */
 }
 @media (max-width: 460px) {
   .brand-name { font-size: 1.1rem; } .chip-btn span { display: none; } .chip-btn { padding-right: 4px; }

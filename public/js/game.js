@@ -22,6 +22,7 @@ const GOLDEN_FX = [['sparkles', '#ffe58a'], ['star', '#ffcf4a'], ['antler', '#ff
 const TOKEN_FX = [['token', '#ffe58a'], ['antler', '#ffcf4a'], ['sparkles', '#fff3c4'], ['star', '#ffb52e']];
 const DEEP_FX = [['pine', '#9fd97f'], ['leaf', '#4fd3c6'], ['sparkles', '#b9a2ff']];
 
+const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const fact = () => `<p class="moose-fact"><b>Moose fact</b>${esc(mooseFact())}</p>`;
 const TITLE = document.title;
 
@@ -109,12 +110,15 @@ export class GameView {
   /** Live autocorrect / ranger preview under the answer box (holder only). */
   onHint(h) {
     if (!this.isMyTurn()) return this.setHint(null);
-    const cur = $('#answer-input').value.trim().toLowerCase();
-    if (!h || h.status === 'none' || (h.text && h.text.trim().toLowerCase() !== cur)) return this.setHint(null);
+    const cur = $('#answer-input').value;
+    if (h?.text && !same(h.text, cur) && this.hint && same(this.hint.text, cur)) return; // late news about an earlier version of the text
+    if (!h || h.status === 'none' || (h.text && !same(h.text, cur))) return this.setHint(null);
     this.setHint(h);
+    if (h.start) this.markSent(h.text); // a check with the fuse still burning
   }
 
   setHint(h) {
+    this.hint = h;
     const el = $('#answer-hint');
     if (!el) return;
     if (!h) { el.className = 'answer-hint'; el.innerHTML = ''; return; }
@@ -122,11 +126,13 @@ export class GameView {
       match: () => `✓ <b>${esc(h.answer)}</b>`,
       fuzzy: () => `✨ Autocorrect → <b>${esc(h.answer)}</b>`,
       verified: () => `🧭 Ranger verified <b>${esc(h.answer)}</b>`,
-      checking: () => '🧭 Ranger checking…',
+      // sent: it's in, and this line is the only place that says another answer can still replace it
+      checking: () => (h.sent ? `🧭 Checking <b>${esc(h.text)}</b>. ${innerWidth < 520 ? 'Got another? Send it!' : 'Got another? Type it and hit Enter'}` : '🧭 Ranger checking…'),
       taken: () => `🚫 <b>${esc(h.answer)}</b> already hiked${h.by ? ' by ' + esc(h.by) : ''}`,
       banned: () => `🪵 <b>${esc(h.answer)}</b> is too common to count here`,
     }[h.status];
     if (!txt) return this.setHint(null);
+    if (h.sent) $$('#toasts .err').forEach((t) => t.remove()); // old news about the last answer, and it would cover this
     el.className = 'answer-hint show ' + h.status;
     el.innerHTML = txt();
   }
@@ -158,9 +164,21 @@ export class GameView {
       input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake');
       return;
     }
-    if (g.stage === 'judging') return;
-    this.lastSubmitted = text;
+    // (while the ranger is checking an answer, a different one takes its place)
+    this.sendTyping(true);
     this.app.socket.emit('submit', { text });
+  }
+
+  /** The ranger is checking what's in the box: mark it, so typing another idea replaces it. */
+  markSent(text) {
+    const inp = $('#answer-input');
+    if (document.activeElement === inp && same(inp.value, text)) inp.select();
+  }
+
+  /** The ruling is in: back to a plain caret, so a typo can be fixed with one keystroke. */
+  unmarkSent() {
+    const inp = $('#answer-input'), n = inp.value.length;
+    if (document.activeElement === inp && n && inp.selectionStart === 0 && inp.selectionEnd === n) inp.setSelectionRange(n, n);
   }
 
   // ------------------------------------------------------------ state render
@@ -517,6 +535,12 @@ export class GameView {
     el.querySelector('.bubble.last').classList.add('hidden');
   }
 
+  /** Take down "Ranger checking…" once the ranger is done (whatever is typed since stays up). */
+  hideChecking(pid) {
+    const b = this.seatEls.get(pid)?.querySelector('.bubble.typing.judging');
+    if (b) { b.classList.remove('judging'); b.classList.add('hidden'); }
+  }
+
   hideTyping(pid) {
     const el = this.seatEls.get(pid);
     if (!el) return;
@@ -765,6 +789,7 @@ export class GameView {
         break;
       }
       case 'resume':
+        this.hideChecking(ev.pid);
         this.setTimer(ev.pid, ev.turnId, ev.remainingMs, ev.totalMs, this.timer.hidden, false, false);
         break;
       case 'judging': {
@@ -772,6 +797,10 @@ export class GameView {
         if (el) { const b = el.querySelector('.bubble.typing'); b.classList.remove('hidden'); b.classList.add('judging'); b.textContent = `🧭 Ranger checking “${ev.text}”…`; }
         this.timer.paused = true;
         this.timer.remainingAtPause = Math.max(0, this.timer.end - performance.now());
+        if (ev.pid === this.me) {
+          if (same($('#answer-input').value, ev.text)) this.setHint({ status: 'checking', text: ev.text, sent: true });
+          this.markSent(ev.text);
+        }
         break;
       }
       case 'accept': {
@@ -813,6 +842,8 @@ export class GameView {
           const inp = $('#answer-input');
           inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake');
           // keep the text so a typo can be fixed with one keystroke
+          this.unmarkSent();
+          if (this.hint?.status === 'checking' && same(this.hint.text, ev.text)) this.setHint(null);
           const msg = REJECT_TEXT[ev.reason]?.(ev);
           if (msg) toast(msg, 'err');
         }

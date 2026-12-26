@@ -93,7 +93,7 @@ export function openHowTo() {
       <li><b>Get ready early.</b> The answer box is always open. Enter counts once the moose is at your stump.</li>
       <li><b>No repeats.</b> An answer that has been hiked is gone until the next category.</li>
       <li><b>Spelling is forgiven.</b> Typos, sound-alikes and surnames count. The tag above your box shows how the ranger reads your answer.</li>
-      <li><b>Right but not on the map?</b> The moose holds still while the ranger checks. If your answer is right, it counts.</li>
+      <li><b>Right but not on the map?</b> The moose holds still while the ranger checks. If your answer is right, it counts. Thought of a better one? Type it and hit Enter, and that one goes in instead.</li>
     </ul>
     <h3>Tiers</h3>
     <p>Every category has five tiers. The rarer your answer, the more it's worth. Each trail hides one <b>Golden Antler</b>: obscure, but something a camper could really think of. It's never just the rarest thing on the list.</p>
