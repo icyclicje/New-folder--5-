@@ -15,7 +15,7 @@ const CATALOG = {
     { id: 'skunk', name: 'Skunk', req: { wins: 12 } },
     { id: 'wolf', name: 'Grey Wolf', req: { wins: 16 } },
     { id: 'lynx', name: 'Lynx', req: { wins: 22 } },
-    { id: 'moose', name: 'Mini Mivimoose', req: { wins: 35 } },
+    { id: 'moose', name: 'Mini Moose', req: { wins: 35 } },
   ],
   hat: [
     { id: 'none', name: 'Bare Head', req: null },
@@ -30,6 +30,7 @@ const CATALOG = {
     { id: 'antlers', name: 'Antler Headband', req: { wins: 32 } },
     { id: 'pinecrown', name: 'Pinecone Crown', req: { wins: 45 } },
     { id: 'goldantlers', name: 'Golden Antlers', req: { goldens: 10 } },
+    { id: 'mooseking', name: 'Token Crown', req: { tokens: 1 } },
   ],
   banner: [
     { id: 'pine', name: 'Pine Green', req: null, color: '#2f6b3a' },
@@ -40,6 +41,7 @@ const CATALOG = {
     { id: 'aurora', name: 'Northern Lights', req: { wins: 20 }, color: 'aurora' },
     { id: 'starry', name: 'Starry Night', req: { wins: 30 }, color: 'starry' },
     { id: 'gold', name: 'Golden Lodge', req: { rating: 1600 }, color: 'gold' },
+    { id: 'token', name: 'Moose Token', req: { tokens: 1 }, color: 'token' },
   ],
 };
 
@@ -48,6 +50,7 @@ function isUnlocked(item, profile) {
   if (!profile) return false;
   if (item.req.wins != null && (profile.wins || 0) < item.req.wins) return false;
   if (item.req.goldens != null && (profile.goldens || 0) < item.req.goldens) return false;
+  if (item.req.tokens != null && (profile.tokens || 0) < item.req.tokens) return false;
   if (item.req.rating != null && (profile.peakRating || profile.rating || 0) < item.req.rating) return false;
   return true;
 }

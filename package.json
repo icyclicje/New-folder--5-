@@ -1,7 +1,7 @@
 {
-  "name": "mivimoose-party",
+  "name": "new-folder-5",
   "version": "1.0.0",
-  "description": "Mivimoose Party — a fast-paced campfire elimination word game. Pass the inflating moose by naming answers before it poofs!",
+  "description": "New Folder 5: a campfire word game for 2 to 8 campers. Name an answer before the moose goes poof.",
   "main": "server/index.js",
   "private": true,
   "scripts": {

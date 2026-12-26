@@ -1,4 +1,4 @@
-// Mivimoose Party — "the hunt": deep search for categories Wikidata can't list by class alone.
+// New Folder 5 — "the hunt": deep search without an AI key, for categories Wikidata can't list by class alone.
 //
 // Free sources, raced and merged into one live category:
 //   1. Wikidata class members (wikidata.js)               — precise, ranked by fame
@@ -6,18 +6,22 @@
 //   3. Wikipedia "List of …" pages                        — broad, checked against each page's description
 //   4. deep search: re-phrasings ("breed of goat" → "goat breed", plurals, synonyms),
 //      the topic article's own "List of …" links, and description-checked full-text search
-//   5. approximation: when a question is too broad to list ("something red", "something at the beach"),
-//      a best-guess trail built from the question's key concept (word associations + the concept's article)
-// Fame comes from real Wikipedia readership (30-day pageviews), so tiers track what people actually know.
+//   5. the dictionary's own "kinds of" lists (WordNet), for everyday classes ("knot", "hat", "phobia")
+//   6. approximation, only for questions no list could answer ("something red", "something at the beach"):
+//      a trail built from the question's key concept (word associations + the concept's article)
+// A question that names a real kind of thing is never answered with word associations. If nothing precise turns up,
+// the closest real trail is used instead (questions.js).
+// Fame is the number of Wikipedia language editions, looked up through the query engines.
 // Unlisted answers on a hunted trail are checked live too (category membership, description, or — for
 // approximate trails — how strongly the answer is tied to the question's concept).
 
 const { Category } = require('./answers');
 const { cleanText, answerKey, normalize, wordList, decodeEntities } = require('./util');
 const wikidata = require('./wikidata');
+const wm = require('./wikimedia');
+const golden = require('./golden');
+const { TIER_BY_KEY } = require('./config');
 
-const CONTACT = (process.env.MIVI_CONTACT || '').trim();
-const UA = `MivimooseParty/1.2 (campfire party game; question generator${CONTACT ? '; ' + CONTACT : ''})`;
 const WP = 'https://en.wikipedia.org/w/api.php';
 const WD_API = 'https://www.wikidata.org/w/api.php';
 const DM = 'https://api.datamuse.com/words';
@@ -30,57 +34,24 @@ const GENERIC = new Set(['thing', 'things', 'way', 'time', 'people', 'person', '
 const SYN = { movie: 'film', movies: 'films', show: 'television series', 'tv show': 'television series', cartoon: 'animated series', car: 'automobile', song: 'song', book: 'novel', singer: 'singer', band: 'band' };
 
 // ---------------------------------------------------------------- polite HTTP
-// Wikimedia asks anonymous clients not to hammer the API: two requests at a time, spaced out,
-// and everyone backs off together when it says 429.
-const MAX_ACTIVE = 1, GAP_MS = 110; // serial, as Wikimedia asks of anonymous clients
-let active = 0, lastStart = 0, coolUntil = 0;
-const waiting = [];
-function pump() {
-  if (!waiting.length) return;
-  // cooling down after a 429: everything queued fails at once (sources move on instead of stalling)
-  if (rateLimited()) { for (const t of waiting.splice(0)) t.reject(new Error('Wikipedia is rate-limiting — skipped')); return; }
-  if (active >= MAX_ACTIVE) return;
-  const wait = Math.max(lastStart + GAP_MS - Date.now(), 0);
-  if (wait > 0) { setTimeout(pump, wait); return; }
-  lastStart = Date.now();
-  active++;
-  const { fn, resolve, reject } = waiting.shift();
-  fn().then(resolve, reject).finally(() => { active--; pump(); });
-  pump();
-}
-function slot(fn, priority = false) {
-  return new Promise((resolve, reject) => { (priority ? waiting.unshift.bind(waiting) : waiting.push.bind(waiting))({ fn, resolve, reject }); pump(); });
-}
+// (pacing and the per-minute allowance live in wikimedia.js)
 const httpCache = new Map();
 function lru(m, n) { while (m.size > n) m.delete(m.keys().next().value); }
-/** Is Wikipedia telling us to back off? Then every source skips it instantly (the hunt never stalls on retries). */
-const rateLimited = () => Date.now() < coolUntil;
-function get(url, ms = 7000, priority = false) {
+function get(url, ms = 7000, urgent = false) {
   if (httpCache.has(url)) return httpCache.get(url);
-  if (rateLimited()) return Promise.reject(new Error('Wikipedia is rate-limiting — skipped'));
-  const p = slot(async () => {
-    if (rateLimited()) throw new Error('Wikipedia is rate-limiting — skipped');
-    const res = await fetch(url, { headers: { 'User-Agent': UA, 'Api-User-Agent': UA }, signal: AbortSignal.timeout(ms) });
-    if (res.status === 429) {
-      const secs = Math.min(300, Math.max(30, parseFloat(res.headers.get('retry-after')) || 60));
-      coolUntil = Math.max(coolUntil, Date.now() + secs * 1000);
-      throw new Error('HTTP 429 (Wikipedia rate limit)');
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
-  }, priority);
+  const p = wm.fetchJSON(url, { ms, urgent });
   httpCache.set(url, p);
   lru(httpCache, 900);
   p.catch(() => httpCache.delete(url));
   return p;
 }
-const wp = (params, ms, priority) => get(`${WP}?format=json&formatversion=2&${new URLSearchParams(params)}`, ms, priority);
+const wp = (params, ms, urgent) => get(`${WP}?format=json&formatversion=2&${new URLSearchParams(params)}`, ms, urgent);
 // Datamuse is a separate service with generous limits — it doesn't wait in Wikipedia's queue
 const dmCache = new Map();
 function dm(params) {
   const url = `${DM}?${params}`;
   if (!dmCache.has(url)) {
-    const p = fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+    const p = fetch(url, { headers: { 'User-Agent': wm.UA }, signal: AbortSignal.timeout(6000) }).then((r) => (r.ok ? r.json() : [])).catch(() => []);
     dmCache.set(url, p);
     lru(dmCache, 600);
   }
@@ -127,31 +98,17 @@ function descFitsCore(desc, core) {
 }
 
 // ---------------------------------------------------------------- Wikipedia sources
-async function searchTitles(q, ns = 0, limit = 8) {
-  const j = await wp({ action: 'query', list: 'search', srsearch: q, srnamespace: ns, srlimit: limit, srprop: '' }).catch(() => null);
+async function searchTitles(q, ns = 0, limit = 8, urgent = false) {
+  const j = await wp({ action: 'query', list: 'search', srsearch: q, srnamespace: ns, srlimit: limit, srprop: '' }, 7000, urgent).catch(() => null);
   return (j?.query?.search || []).map((r) => r.title);
 }
 
-/** Titles, descriptions and monthly readers for up to ~800 pages (batched 50 at a time). */
+/** Descriptions and fame for a list of pages. Costs no Wikipedia requests. */
 async function pageInfo(titles) {
   const out = new Map();
-  const list = [...new Set(titles)].slice(0, 250);
-  const batches = [];
-  for (let i = 0; i < list.length; i += 50) batches.push(list.slice(i, i + 50));
-  await Promise.all(batches.map(async (b) => {
-    const j = await wp({ action: 'query', prop: 'description|pageviews', pvipdays: 30, redirects: 1, titles: b.join('|') }, 9000).catch(() => null);
-    if (!j) return;
-    const back = new Map();
-    for (const x of [...(j.query?.normalized || []), ...(j.query?.redirects || [])]) back.set(x.to, back.get(x.from) || x.from);
-    for (const pg of j.query?.pages || []) {
-      if (pg.missing || pg.invalid) continue;
-      const vals = Object.values(pg.pageviews || {}).filter((v) => Number.isFinite(v));
-      const info = { title: pg.title, desc: pg.description || '', views: vals.length ? (vals.reduce((a, c) => a + c, 0) / vals.length) * 30 : 0 };
-      out.set(pg.title, info);
-      const from = back.get(pg.title);
-      if (from) out.set(from, info);
-    }
-  }));
+  const cap = (t) => t.charAt(0).toUpperCase() + t.slice(1); // list links are often lower-case
+  const info = await wikidata.titleInfo(titles.map(cap));
+  for (const t of titles) { const i = info.get(cap(t)); if (i) out.set(t, { title: cap(t), desc: i.desc, fame: i.sl }); }
   return out;
 }
 
@@ -237,31 +194,52 @@ function ingestWiki(category, items, src) {
     const k = answerKey(name);
     if (!k || k.length < 2 || ctx.items.has(k)) continue;
     const alt = [it.title !== name ? cleanText(it.title, 80) : null, it.label && answerKey(it.label) !== k ? it.label : null].filter(Boolean);
-    ctx.items.set(k, { name, alt, views: it.views || 0, desc: it.desc || '', src, title: it.title });
+    ctx.items.set(k, { name, alt, fame: it.fame || 0, desc: it.desc || '', src, title: it.title });
     fresh++;
   }
   if (fresh) category.sources?.add('wikipedia');
   return fresh;
 }
 
-function retierWiki(category) {
+function retierWiki(category, force = false) {
   const ctx = category._wp;
   if (!ctx) return 0;
-  const all = [...ctx.items.values()].sort((a, b) => b.views - a.views);
+  const all = [...ctx.items.values()].sort((a, b) => b.fame - a.fame);
   const n = all.length;
+  // if fame couldn't be looked up, an alphabetical list must not turn into "the answers everyone says"
+  const ranked = all.filter((x) => x.fame > 0).length >= n * 0.3;
   if (!n) return 0;
   const k = Math.max(3, Math.min(8, Math.round(n * 0.03)));
   const t = Math.max(k + 6, Math.round(n * 0.3));
   const b = Math.max(t + 8, Math.round(n * 0.7));
-  ctx.cut = { trailhead: all[Math.min(n - 1, t)].views, backcountry: all[Math.min(n - 1, b)].views };
+  ctx.cut = { trailhead: all[Math.min(n - 1, t)].fame, backcountry: all[Math.min(n - 1, b)].fame };
   let added = 0;
   all.forEach((it, i) => {
-    const tier = i < k ? 'kindling' : i < t ? 'trailhead' : i < b ? 'backcountry' : 'deepwoods';
+    let tier = !ranked ? 'backcountry' : i < k ? 'kindling' : i < t ? 'trailhead' : i < b ? 'backcountry' : 'deepwoods';
+    if (category.addFloor && TIER_BY_KEY[tier].rank < TIER_BY_KEY[category.addFloor].rank) tier = category.addFloor;
     const before = category.size;
-    category.add([it.name, ...it.alt].join('|'), tier);
+    it.entry = category.add([it.name, ...it.alt].join('|'), tier);
     if (category.size > before) added++;
+    // a list that had to start unranked gets its real tiers, except for answers already given
+    if (force && ranked && it.entry && it.entry.tier !== 'golden' && !category.isClaimed?.(it.entry)) it.entry.tier = tier;
   });
   return added;
+}
+
+/** The fame lookup was turned away when the list came in, so everything sits in one tier: ask again a little later. */
+async function rankLate(category, alive) {
+  const items = [...(category._wp?.items.values() || [])];
+  const unknown = items.filter((x) => !x.fame);
+  if (category.wd || items.length < 8 || unknown.length < items.length * 0.7) return;
+  for (const wait of [2500, 6000, 12000]) {
+    await delay(wait);
+    if (!alive()) return;
+    const info = await pageInfo(unknown.map((x) => x.title)).catch(() => new Map());
+    if (info.size < unknown.length * 0.3) continue;
+    for (const x of unknown) { const i = info.get(x.title); if (i) { x.fame = i.fame; x.desc ||= i.desc; } }
+    retierWiki(category, true);
+    return;
+  }
 }
 
 /** Wikipedia categories + lists for one phrase. Returns how many answers were added. */
@@ -281,7 +259,7 @@ async function wikiHunt(category, core, tried) {
       for (const c of cats) ctx.cats.add(c);
       if (!pages.length) return;
       const info = await pageInfo(pages);
-      const items = pages.map((p) => info.get(p) || { title: p, views: 0, desc: '' }).filter((i) => !BAD_DESC.test(i.desc) && answerKey(cleanTitle(i.title)) !== answerKey(core));
+      const items = pages.map((p) => info.get(p) || { title: p, fame: 0, desc: '' }).filter((i) => !BAD_DESC.test(i.desc) && answerKey(cleanTitle(i.title)) !== answerKey(core));
       ingestWiki(category, items, 'category');
       added += retierWiki(category);
       category.hunt.cats = ctx.cats;
@@ -297,7 +275,7 @@ async function wikiHunt(category, core, tried) {
       const raw = await listItems(lt);
       if (raw.length < 4) return;
       const info = await pageInfo(raw.map((r) => r.title));
-      let items = raw.map((r) => ({ ...r, ...(info.get(r.title) || { views: 0, desc: '' }), title: info.get(r.title)?.title || r.title, label: r.label }));
+      let items = raw.map((r) => ({ ...r, ...(info.get(r.title) || { fame: 0, desc: '' }), title: info.get(r.title)?.title || r.title, label: r.label }));
       items = items.filter((i) => !BAD_DESC.test(i.desc));
       // lists link plenty of non-members (countries, people, sources): keep the ones whose description fits,
       // unless the list's descriptions just use other words (then the list itself is the authority)
@@ -307,12 +285,9 @@ async function wikiHunt(category, core, tried) {
       ctx.lists.add(lt);
       added += retierWiki(category);
       if (exact) category.hunt.wpLabel = lt; else category.hunt.wpLabel ||= lt;
-      // the nichest answer, straight away (readership is already in hand) — it can still move deeper later
-      if (!category.goldenEntry()) wikiGolden(category).catch(() => {});
     })().catch(() => {}));
   }
   await Promise.all(jobs);
-  if (!category.goldenEntry() && ctx.items.size >= 8) wikiGolden(category).catch(() => {});
   return added;
 }
 
@@ -331,7 +306,7 @@ async function deepWiki(category, core, tried) {
       const raw = await listItems(lt).catch(() => []);
       if (raw.length < 4) continue;
       const info = await pageInfo(raw.map((r) => r.title));
-      let items = raw.map((r) => ({ ...r, ...(info.get(r.title) || { views: 0, desc: '' }) })).filter((i) => !BAD_DESC.test(i.desc));
+      let items = raw.map((r) => ({ ...r, ...(info.get(r.title) || { fame: 0, desc: '' }) })).filter((i) => !BAD_DESC.test(i.desc));
       const fit = items.filter((i) => descFitsCore(i.desc, core));
       if (fit.length >= Math.max(8, items.length * 0.3)) items = fit;
       ingestWiki(category, items, 'list');
@@ -357,8 +332,8 @@ function conceptOf(prompt) {
   let m = /linked to "(.+?)"/i.exec(p);
   if (m) return { concept: m[1], kind: 'link' };
   const core = wikidata.corePhrase(p).toLowerCase();
-  m = /\b(?:at|in|on|inside|near|around|from)\s+(?:the|a|an|your|my|any)?\s*([a-z][a-z' -]{2,40})$/i.exec(core);
-  if (m && /^(something|things?|stuff|items?|objects?|anything)\b|\b(find|found|see|seen|use|used|bring|pack|keep|kept)\b/.test(core)) return { concept: m[1].trim(), kind: 'place' };
+  m = /\b(?:at|in|on|inside|near|around|from|for|during|before|after|under|into|onto|with|to)\s+(?:the|a|an|your|my|any)?\s*([a-z][a-z' -]{2,40})$/i.exec(core);
+  if (m && /^(something|things?|stuff|items?|objects?|anything)\b|\b(find|found|see|seen|use|used|bring|pack|keep|kept|take|wear|need|buy|eat|hear|smell)\b/.test(core)) return { concept: m[1].trim(), kind: 'place' };
   m = /\b(?:associated with|related to|linked to|connected to|to do with|about)\s+(?:the|a|an)?\s*(.{3,40})$/i.exec(core);
   if (m) return { concept: m[1].trim(), kind: 'topic' };
   m = /^(?:something|things?|an? (?:object|item|thing)|anything)\s+(?:that(?:'s| is| are)?\s+|which is\s+)?([a-z]+)$/i.exec(core);
@@ -368,22 +343,45 @@ function conceptOf(prompt) {
   return { concept: words.slice(-2).join(' ') || core, kind: 'topic' };
 }
 
+/** Only questions no list could answer may be answered with word associations. */
+const openEnded = (prompt) => ['link', 'place', 'adj'].includes(conceptOf(prompt).kind) || /\b(associated with|related to|linked to|connected to|to do with|reminds? you of)\b/i.test(prompt);
+
+/** The dictionary's own "kinds of X" (WordNet, through Datamuse): short lists, but every entry is one. */
+const UNFIT = /\b(sex\w*|porn\w*|nud(e|ity|ist)s?|nympho\w*|orgasm\w*|erotic\w*|genital\w*|penis\w*|vagina\w*|anal|breasts?|rape\w*|incest\w*|slut\w*|whore\w*|prostitut\w*|brothels?|fetish\w*|condoms?|masturbat\w*|semen|suicid\w*|genocide|holocaust|nazis?|pedophil\w*|paedophil\w*|molest\w*|lynch\w*|negro\w*|bastards?|bitch\w*|fuck\w*|shit\w*)\b/i;
+async function kindsHunt(category, prompt) {
+  const { concept } = conceptOf(prompt);
+  const head = normalize(concept).split(' ');
+  if (head.length !== 1 || head[0].length < 3) return 0;
+  const rows = await dm(`rel_gen=${encodeURIComponent(head[0])}&max=300&md=fp`);
+  const freq = (w) => parseFloat((w.tags || []).find((t) => t.startsWith('f:'))?.slice(2) || 0);
+  const items = rows.filter((w) => {
+    const pos = (w.tags || []).filter((t) => !t.startsWith('f:'));
+    return pos[0] === 'n' && !pos.includes('v') && !pos.includes('prop') && w.word.length >= 3 && !GENERIC.has(w.word) && !UNFIT.test(w.word) && answerKey(w.word) !== answerKey(head[0]);
+  }).sort((a, b) => freq(b) - freq(a));
+  if (items.length < 8) return 0;
+  const n = items.length;
+  items.forEach((w, i) => category.add(w.word.replace(/^\w/, (c) => c.toUpperCase()), i < Math.min(5, n * 0.12) ? 'kindling' : i < n * 0.4 ? 'trailhead' : i < n * 0.8 ? 'backcountry' : 'deepwoods'));
+  category.hunt.kinds = head[0];
+  category.hunt.antlers = items.slice(Math.floor(n * 0.45), Math.ceil(n * 0.9)).map((w) => w.word.replace(/^\w/, (c) => c.toUpperCase())).sort(() => Math.random() - 0.5).slice(0, 18);
+  category.sources?.add('dictionary');
+  return n;
+}
+
 async function approxHunt(category, prompt) {
   const { concept, kind } = conceptOf(prompt);
-  // a two-word class name ("pizza topping", "goat breed"): what means the same, plus what the modifier brings to mind
-  const classLike = kind === 'topic' && !/\b(associated with|related to|linked to|connected to|to do with|about)\b/i.test(prompt) && concept.split(' ').length > 1;
-  const mod = classLike ? normalize(concept).split(' ').slice(0, -1).join(' ') : null;
   const c = normalize(concept);
   if (!c) return 0;
   const head = c.split(' ').pop();
   const H = encodeURIComponent(head), Q = encodeURIComponent(c);
   // [source, weight, compound?] — compounds ("beach towel") come from words that follow the concept
+  // a phrase means more than its last word: "tackle box" is about fishing, not about boxes
+  const phrase = c.includes(' ');
   const plan = kind === 'adj' ? [[`rel_jja=${H}&max=300&md=fp`, 1.3]]
-    : kind === 'place' ? [[`rel_trg=${H}&max=250&md=fp`, 1], [`ml=things+at+the+${H}&max=150&md=fp`, 0.6]]
+    : phrase ? [[`ml=${Q}&max=80&md=fp`, 1], [`ml=things+in+a+${Q}&max=80&md=fp`, 0.45], [`rel_trg=${encodeURIComponent(c.split(' ')[0])}&max=100&md=fp`, 0.45], [`rel_trg=${Q}&max=100&md=fp`, 1]]
+    : kind === 'place' ? [[`rel_trg=${H}&max=160&md=fp`, 1], [`ml=things+at+the+${H}&max=120&md=fp`, 0.7], [`ml=${H}&max=80&md=fp`, 0.7]]
       : kind === 'kinds' ? [[`rel_gen=${H}&max=300&md=fp`, 1.3], [`rel_trg=${H}&max=120&md=fp`, 0.7]]
         : kind === 'link' ? [[`rel_trg=${Q}&max=250&md=fp`, 1], [`ml=${Q}&max=150&md=fp`, 0.7]]
-          : classLike ? [[`ml=${Q}&max=120&md=fp`, 1.2], [`rel_trg=${encodeURIComponent(mod)}&max=150&md=fp`, 0.4]]
-            : [[`rel_trg=${H}&max=250&md=fp`, 1], [`ml=${Q}&max=150&md=fp`, 0.8]];
+          : [[`rel_trg=${encodeURIComponent(wordList(head)[0] || head)}&max=160&md=fp`, 1], [`ml=${encodeURIComponent(wordList(head)[0] || head)}&max=120&md=fp`, 0.9]];
   const results = await Promise.all(plan.map(([q]) => dm(q)));
   // the concept's own article: what Wikipedia itself connects to it
   const topicJ = await wp({ action: 'query', list: 'search', srsearch: concept, srlimit: 1, srprop: '' }, 6000, true).catch(() => null);
@@ -401,15 +399,10 @@ async function approxHunt(category, prompt) {
       const pos = tags.filter((t) => !t.startsWith('f:'));
       const isNoun = pos.includes('n') || pos.includes('N') || (kind === 'link' && pos.includes('prop'));
       if (!isNoun || (kind !== 'link' && pos.includes('prop'))) return; // things, not verbs, adjectives or place names
-      let word = String(w.word).toLowerCase();
-      if (classLike) {
-        if (word.startsWith(mod + ' ')) return; // "pizza parlor" is about pizza, not a topping
-        if (word.endsWith(' ' + mod)) word = word.slice(0, -(mod.length + 1)); // "pepperoni pizza" → pepperoni
-        if (si === 0 && rank >= 45) return; // only the strongest "means like" matches
-      }
+      const word = String(w.word).toLowerCase();
       const k = answerKey(word);
       const f = freqOf(w);
-      if (!k || k.length < 3 || GENERIC.has(word) || f > 300 || banned.has(k) || [...banned].some((b) => b.length > 3 && (k.includes(b) || k.startsWith(stem(b))))) return; // "pizzeria" restates "pizza"
+      if (!k || k.length < 3 || GENERIC.has(word) || UNFIT.test(word) || /\d/.test(word) || f > 300 || f < 0.03 || banned.has(k) || [...banned].some((b) => b.length > 3 && (k.includes(b) || k.startsWith(stem(b))))) return; // "pizzeria" restates "pizza"
       const name = compound ? `${cap(head)} ${word}` : cap(word);
       const key = answerKey(name);
       const ambiguous = pos.length > 2 || (pos[0] && !/^n$/i.test(pos[0])); // "light" (n/adj/v/adv), "color"
@@ -418,7 +411,8 @@ async function approxHunt(category, prompt) {
       if (cur) { cur.score += score * 0.6; cur.hits++; } else pool.set(key, { name, alias: compound ? cap(word) : null, score, f, hits: 1 });
     });
   });
-  const picked = [...pool.values()].filter((x) => x.score > 0.3 || x.hits > 1).sort((a, b) => b.score - a.score).slice(0, 140);
+  // one weak link isn't enough: it takes a strong one, or two sources that agree
+  const picked = [...pool.values()].filter((x) => x.score > 0.45 || x.hits > 1).sort((a, b) => b.score - a.score).slice(0, 110);
   if (picked.length < 8) return 0;
   // easy answers = strongly linked AND everyday; rare-but-linked ones are the deep cuts
   picked.sort((a, b) => b.score * Math.log10(10 + b.f) - a.score * Math.log10(10 + a.f));
@@ -427,7 +421,9 @@ async function approxHunt(category, prompt) {
   picked.forEach((x, i) => category.add(x.name, i < k ? 'kindling' : i < t ? 'trailhead' : i < b ? 'backcountry' : 'deepwoods'));
   const strongest = [...picked].sort((a, b2) => b2.score - a.score);
   category.hunt.approxOnly = !category.wd && !category._wp?.items.size;
-  category.hunt.approx = { concept: c, kind, mod, assoc: strongest.slice(0, 60).map((x) => answerKey(x.alias || x.name)), words: new Set(picked.map((x) => answerKey(x.name))) };
+  category.hunt.approx = { concept: c, kind, assoc: strongest.slice(0, 60).map((x) => answerKey(x.alias || x.name)), words: new Set(picked.map((x) => answerKey(x.name))) };
+  // antler candidates: clearly part of the idea, but not a word anyone says every day
+  category.hunt.antlers = strongest.slice(0, Math.max(12, Math.round(n * 0.6))).filter((x) => x.f > 0.05 && x.f < 12).sort((x, y) => (y.hits - x.hits) || y.score - x.score).slice(0, 18).map((x) => x.name);
   category.sources?.add('approx');
   return n;
 }
@@ -466,7 +462,8 @@ function labelOf(category) {
   if (category.wd) parts.push(`Wikidata · ${category.wd.clsLabel}`);
   if (category._wp?.items.size) parts.push(category.wd ? 'Wikipedia' : `Wikipedia · ${h.wpLabel || 'lists'}`);
   if (h.creator && !parts.length) parts.push(`Wikidata · works by ${h.creator}`);
-  if (h.approx && !category.wd && !category._wp?.items.size) parts.push(`Ranger's best guess · around “${h.approx.concept}”`);
+  if (h.kinds && parts.length < 2) parts.push(`Dictionary · kinds of ${h.kinds}`);
+  if (h.approx && !category.wd && !category._wp?.items.size) parts.push(`Word associations · around “${h.approx.concept}”`);
   return parts.join(' + ') || 'Ranger scouting';
 }
 
@@ -477,7 +474,7 @@ function labelOf(category) {
  * `fallbacks`: async functions tried in order if nothing at all can be found, e.g. a known trail.
  */
 function huntCategory(prompt, { onProgress, beforeApprox = null, fallbacks = [] } = {}) {
-  const category = new Category({ id: 'hunt-' + Date.now().toString(36), prompt, source: 'hunt', sourceLabel: '', generated: true, complete: false, goldenScale: 'sl' });
+  const category = new Category({ id: 'hunt-' + Date.now().toString(36), prompt, source: 'hunt', sourceLabel: '', generated: true, complete: false });
   category.sources = new Set();
   category.hunt = { core: wikidata.corePhrase(prompt), cats: new Set() };
   const t0 = Date.now();
@@ -501,8 +498,7 @@ function huntCategory(prompt, { onProgress, beforeApprox = null, fallbacks = [] 
   let wd = null;
   const stage1 = [];
   // broad questions ("something red", "something at the beach", "linked to …") have no class or list to find
-  const { kind } = conceptOf(prompt);
-  const broad = linked || kind === 'place' || kind === 'adj' || /\b(associated with|related to|linked to|connected to|to do with)\b/i.test(prompt);
+  const broad = openEnded(prompt);
   const webby = needsWeb(prompt);
   if (!broad) {
     wd = wikidata.generate(prompt, { into: category, goldenOwner: true, onProgress: () => { category.sources.add('wikidata'); progress(); } });
@@ -526,6 +522,7 @@ function huntCategory(prompt, { onProgress, beforeApprox = null, fallbacks = [] 
   let approxP = null;
   const approx = () => approxP || (approxP = (async () => {
     if (!alive() || category.size >= READY_AT) return 0;
+    if (!openEnded(prompt)) return settled(kindsHunt(category, prompt), 'dictionary');
     log('approximating');
     return settled(approxHunt(category, prompt), 'approximate');
   })());
@@ -563,11 +560,13 @@ function huntCategory(prompt, { onProgress, beforeApprox = null, fallbacks = [] 
   const done = ready.then(async (c) => {
     if (c !== category) return c;
     await Promise.allSettled([stage1Done, wd?.done, deepP, approxP].filter(Boolean));
+    await rankLate(category, alive).catch(() => {});
     // keep digging during play if the quick pass was thin
     if (alive() && category.size < 60 && !linked) { await deep(); }
     if (alive() && category.size < 30 && !webby) await approx();
     // a Golden Antler from Wikipedia readership if Wikidata didn't place one
     if (alive() && !category.goldenEntry() && category._wp?.items.size) await wikiGolden(category).catch(() => {});
+    if (alive() && !category.goldenEntry() && category.hunt.antlers?.length) await wordGolden(category).catch(() => {});
     category.sourceLabel = labelOf(category);
     category.complete = true;
     onProgress?.(category);
@@ -583,21 +582,21 @@ function huntCategory(prompt, { onProgress, beforeApprox = null, fallbacks = [] 
   return job;
 }
 
-/** The nichest Wikipedia-listed answer becomes the Golden Antler, with a real fact. */
+/** A Golden Antler from the Wikipedia finds: obscure but guessable, with a good story (see golden.js). */
 async function wikiGolden(category) {
   const ctx = category._wp;
-  if (!ctx || category.goldenEntry()) return false;
-  const pool = [...ctx.items.values()].filter((x) => x.views > 0 && (!x.desc || descFitsCore(x.desc, category.hunt.core) || ctx.lists.size === 0)).sort((a, b) => a.views - b.views);
-  for (const it of pool.slice(0, 6)) {
-    const e = category.match(it.name, { typo: 'off' })?.entry;
-    if (!e || e.tier === 'kindling' || e.tier === 'trailhead') continue;
-    const j = await wp({ action: 'query', prop: 'extracts', exintro: 1, explaintext: 1, exsentences: 1, redirects: 1, titles: it.title }).catch(() => null);
-    const fact = cleanText(j?.query?.pages?.[0]?.extract || it.desc || '', 160);
-    const note = `${fact}${fact ? ' ' : ''}Only ~${Math.max(1, Math.round(it.views)).toLocaleString('en-US')} people a month read its Wikipedia page.`;
-    category.goldenScale = 'views';
-    if (category.offerGolden(e, it.views, note)) return true;
-  }
-  return false;
+  if (!ctx || category.goldenEntry() || ctx.items.size < 6) return false;
+  const items = [...ctx.items.values()].filter((x) => x.entry && !x.entry.removed && x.fame > 0 && !category.isClaimed?.(x.entry) && (!x.desc || descFitsCore(x.desc, category.hunt.core) || ctx.lists.size === 0))
+    .map((x) => ({ title: x.title, fame: x.fame, tier: x.entry.tier, entry: x.entry }));
+  const found = await golden.pickStory(golden.band(items));
+  return !!found && category.offerGolden(found.pick.entry, 'auto', found.fact);
+}
+
+/** The same for trails made of plain words: the candidate whose encyclopedia entry has the best story. */
+async function wordGolden(category) {
+  const cands = category.hunt.antlers.map((name) => ({ title: name, entry: category.index.get(answerKey(name)) })).filter((x) => x.entry && !x.entry.removed && !category.isClaimed?.(x.entry));
+  const found = await golden.pickStory(cands);
+  return !!found && category.offerGolden(found.pick.entry, 'auto', found.fact);
 }
 
 // ---------------------------------------------------------------- live judge for hunted trails
@@ -622,20 +621,20 @@ async function judgeRaw(category, h, answer) {
   const a = cleanText(answer, 60);
   const ak = answerKey(a);
   if (!ak) return { valid: false };
-  const titles = await searchTitles(a, 0, 4);
+  const titles = await searchTitles(a, 0, 4, true);
   const title = titles.find((t) => answerKey(cleanTitle(t)) === ak) || titles.find((t) => answerKey(t).startsWith(ak) || ak.startsWith(answerKey(cleanTitle(t)))) || null;
   let info = null;
   if (title) {
-    const j = await wp({ action: 'query', prop: 'description|pageviews|categories|extracts', pvipdays: 30, cllimit: 'max', clshow: '!hidden', exintro: 1, explaintext: 1, exsentences: 2, redirects: 1, titles: title }).catch(() => null);
+    const [j, fame] = await Promise.all([
+      wp({ action: 'query', prop: 'description|categories|extracts', cllimit: 'max', clshow: '!hidden', exintro: 1, explaintext: 1, exsentences: 2, redirects: 1, titles: title }, 5000, true).catch(() => null),
+      wikidata.titleInfo([title]).catch(() => new Map()),
+    ]);
     const pg = j?.query?.pages?.[0];
-    if (pg && !pg.missing) {
-      const vals = Object.values(pg.pageviews || {}).filter((v) => Number.isFinite(v));
-      info = { title: pg.title, desc: pg.description || '', extract: pg.extract || '', cats: (pg.categories || []).map((c) => c.title), views: vals.length ? (vals.reduce((x, y) => x + y, 0) / vals.length) * 30 : 0 };
-    }
+    if (pg && !pg.missing) info = { title: pg.title, desc: pg.description || '', extract: pg.extract || '', cats: (pg.categories || []).map((c) => c.title), fame: (fame.get(pg.title) || fame.get(title))?.sl || 0 };
   }
-  const tierBy = (views) => { const c = category._wp?.cut; return !c ? 'backcountry' : views >= c.trailhead ? 'trailhead' : views >= c.backcountry ? 'backcountry' : 'deepwoods'; };
+  const tierBy = (fame) => { const c = category._wp?.cut; return !c || !fame ? 'backcountry' : fame >= c.trailhead ? 'trailhead' : fame >= c.backcountry ? 'backcountry' : 'deepwoods'; };
   if (info && !BAD_DESC.test(info.desc)) {
-    const verdict = (how) => ({ valid: true, canonical: cleanTitle(info.title), names: [cleanTitle(info.title), a], tier: tierBy(info.views), how });
+    const verdict = (how) => ({ valid: true, canonical: cleanTitle(info.title), names: [cleanTitle(info.title), a], tier: tierBy(info.fame), how });
     if (h.cats?.size && info.cats.some((c) => h.cats.has(c))) return verdict('wikipedia category');
     if (h.core && !h.approx && descFitsCore(info.desc, h.core)) return verdict('wikipedia description');
     if (h.approx) {
@@ -661,10 +660,10 @@ async function judgeRaw(category, h, answer) {
       const lists = await Promise.all(forms.flatMap((x) => [dm(`rel_trg=${x}&max=60`), dm(`ml=${x}&max=40`)]));
       const near = new Set(lists.flat().map((w) => answerKey(w.word)));
       const assocHits = h.approx.assoc.slice(0, 25).filter((w) => near.has(w)).length;
-      ok = near.has(answerKey(head)) || near.has(answerKey(concept)) || (h.approx.mod && near.has(answerKey(h.approx.mod))) || assocHits >= 2;
+      ok = near.has(answerKey(head)) || near.has(answerKey(concept)) || assocHits >= 2;
     }
     if (ok) {
-      return { valid: true, canonical: info ? cleanTitle(info.title) : a.replace(/^w/, (c) => c.toUpperCase()), names: [a], tier: 'backcountry', how: 'approximate: tied to the question' };
+      return { valid: true, canonical: info ? cleanTitle(info.title) : a.replace(/^\w/, (c) => c.toUpperCase()), names: [a], tier: 'backcountry', how: 'approximate: tied to the question' };
     }
   }
   return { valid: false };
@@ -687,7 +686,7 @@ async function listsInto(category, prompt, onProgress) {
       const raw = await listItems(title).catch(() => []);
       if (raw.length < 4) continue;
       const info = await pageInfo(raw.map((x) => x.title));
-      let items = raw.map((x) => ({ ...x, ...(info.get(x.title) || { views: 0, desc: '' }), title: info.get(x.title)?.title || x.title })).filter((i) => !BAD_DESC.test(i.desc));
+      let items = raw.map((x) => ({ ...x, ...(info.get(x.title) || { fame: 0, desc: '' }), title: info.get(x.title)?.title || x.title })).filter((i) => !BAD_DESC.test(i.desc));
       const fit = items.filter((i) => descFitsCore(i.desc, r));
       if (fit.length >= Math.max(8, items.length * 0.3)) items = fit;
       ingestWiki(category, items, 'exact list');
@@ -712,4 +711,4 @@ async function wikiInto(category, prompt, onProgress) {
   return n;
 }
 
-module.exports = { huntCategory, wikiInto, listsInto, listCloseness, judge, needsWeb, conceptOf, readings, parseListWikitext, descFitsCore };
+module.exports = { huntCategory, openEnded, wikiInto, listsInto, listCloseness, judge, needsWeb, conceptOf, readings, parseListWikitext, descFitsCore };

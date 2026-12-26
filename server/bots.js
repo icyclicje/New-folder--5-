@@ -20,7 +20,7 @@ function makeBot(level, taken) {
   const name = free.length ? free[Math.floor(Math.random() * free.length)] : 'Critter' + Math.floor(Math.random() * 99);
   return {
     name,
-    botLevel: LEVELS[level] ? level : 'ranger',
+    botLevel: Object.hasOwn(LEVELS, level) ? level : 'ranger',
     equipped: {
       mascot: BOT_MASCOTS[Math.floor(Math.random() * BOT_MASCOTS.length)],
       hat: BOT_HATS[Math.floor(Math.random() * BOT_HATS.length)],
@@ -43,7 +43,7 @@ function botTakeTurn(room, bot, turnId) {
     return;
   }
   const think = ref * rand(L.think[0], L.think[1]);
-  const minRank = room.minTierRank();
+  const minRank = g.token ? 0 : room.minTierRank();
   const weights = { ...L.weights };
   for (const [t, r] of Object.entries({ kindling: 0, trailhead: 1, backcountry: 2, deepwoods: 3, golden: 4 })) if (r < minRank) weights[t] = 0;
 

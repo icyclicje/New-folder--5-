@@ -55,12 +55,39 @@ function normalize(s) {
     .replace(/^(the|a|an) /, '');
 }
 
+// plurals the spelling rules below would get wrong
+const IRREGULAR = Object.fromEntries(`geese:goose mice:mouse lice:louse teeth:tooth feet:foot men:man women:woman children:child oxen:ox
+  knives:knife wives:wife wolves:wolf leaves:leaf loaves:loaf shelves:shelf bookshelves:bookshelf halves:half calves:calf scarves:scarf hooves:hoof elves:elf
+  thieves:thief dwarves:dwarf wharves:wharf penknives:penknife werewolves:werewolf cloverleaves:cloverleaf
+  canvases:canvas atlases:atlas gases:gas lenses:lens buses:bus minibuses:minibus quizzes:quiz axes:axe pickaxes:pickaxe
+  shoes:shoe snowshoes:snowshoe horseshoes:horseshoe toes:toe canoes:canoe hoes:hoe oboes:oboe does:doe foes:foe
+  movies:movie cookies:cookie brownies:brownie zombies:zombie hoodies:hoodie smoothies:smoothie rookies:rookie genies:genie pixies:pixie collies:collie
+  birdies:birdie veggies:veggie goalies:goalie calories:calorie prairies:prairie selfies:selfie beanies:beanie magpies:magpie neckties:necktie hippies:hippie
+  walkies:walkie talkies:talkie budgies:budgie pies:pie ties:tie
+  avalanches:avalanche headaches:headache toothaches:toothache mustaches:mustache moustaches:moustache niches:niche quiches:quiche caches:cache
+  mazes:maze prizes:prize breezes:breeze sneezes:sneeze sizes:size gazes:gaze glazes:glaze bronzes:bronze mousses:mousse`.split(/\s+/).map((x) => x.split(':')));
+const SAME = new Set('lens canvas atlas species series moose bison sheep jeans'.split(' ')); // already singular, or never is
+
 function singular(w) {
-  if (w.length <= 3) return w;
+  if (IRREGULAR[w]) return IRREGULAR[w];
+  if (w.length <= 3 || SAME.has(w)) return w;
   if (/(ss|us|is|ous)$/.test(w)) return w;
+  if (/[a-z]{3}uses$/.test(w) && !/(ho|mo|blo|spo|ca|pa|cla|e)uses$/.test(w)) return w.slice(0, -2); // walruses, cactuses — but houses, causes
   if (w.endsWith('ies') && w.length > 4) return w.slice(0, -3) + 'y';
   if (/(ches|shes|xes|zes|sses|oes)$/.test(w)) return w.slice(0, -2);
   if (w.endsWith('s')) return w.slice(0, -1);
+  if (/[a-z]{3}men$/.test(w)) return w.slice(0, -2) + 'an'; // firemen, snowmen
+  return w;
+}
+
+// The rules can't know every plural ("caches" → "cach" or "cache"?), so matching keys drop the ending that differs.
+// "Canoe" and "canoes", "cookie" and "cookies", "quiz" and "quizzes" always end up with the same key.
+const FOLDS = [[/ie$/, 'y'], [/(o|x|z|ch|sh|ss|us)e$/, '$1'], [/zz$/, 'z']];
+const NO_FOLD = new Set('marie joie baie luxe ashe'.split(' ')); // different words from mary, joy, bay, lux, ash
+function foldWord(w) {
+  if (NO_FOLD.has(w)) return w;
+  if (w.length < 4) return w === 'axe' ? 'ax' : w;
+  for (const [re, to] of FOLDS) if (re.test(w)) return w.replace(re, to);
   return w;
 }
 
@@ -77,9 +104,10 @@ function wordList(s) {
   });
 }
 
-// Canonical matching key: normalized, abbreviations expanded, each word singularized, spaces removed.
+// Canonical matching key: normalized, abbreviations expanded, each word singularized and folded, spaces removed.
+const keyOf = (words) => words.map(foldWord).join('');
 function answerKey(s) {
-  return wordList(s).join('');
+  return keyOf(wordList(s));
 }
 
 // "fusilli" ≈ "fusili": collapse doubled letters
@@ -202,5 +230,5 @@ function polishPrompt(p) {
 
 module.exports = {
   randId, roomCode, shuffle, pick, clamp, cleanText, decodeEntities, stripTags,
-  normalize, answerKey, wordList, squashKey, phoneticKey, typoDistance, typoBudget, editDistance, promptTokens, promptSimilarity, polishPrompt,
+  normalize, answerKey, keyOf, foldWord, wordList, squashKey, phoneticKey, typoDistance, typoBudget, editDistance, promptTokens, promptSimilarity, polishPrompt,
 };

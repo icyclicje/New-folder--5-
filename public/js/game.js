@@ -1,23 +1,29 @@
-// Mivimoose Party — the campsite game view.
-import { $, $$, esc, toast, modal, tierVar, bannerStyle } from './ui.js';
+// New Folder 5: the campsite game view.
+import { $, $$, esc, toast, modal, tierVar, bannerStyle, bannerColor } from './ui.js';
 import { sfx } from './sfx.js';
-import { mascotSVG, mooseSVG, stumpSVG } from './art.js';
+import { mascotSVG, camperSVG, mooseSVG, stumpSVG } from './art.js';
+import { TRACK, rackSVG, tokenSVG } from './scene.js';
 import { icon } from './icons.js';
+import { mooseFact, mooseLine } from './moosery.js';
 
 const TIER_ICON = { kindling: icon('log'), trailhead: icon('boot'), backcountry: icon('tent'), deepwoods: icon('pine'), golden: icon('antler') };
 const LIFE = icon('life');
 const LOST = icon('ember');
 const TIER_NAME = { kindling: 'Kindling', trailhead: 'Trailhead', backcountry: 'Backcountry', deepwoods: 'Deep Woods', golden: 'Golden Antler' };
 const REJECT_TEXT = {
-  taken: (e) => `🚫 "${e.answer}" was already hiked by ${e.by || 'someone'}!`,
-  unknown: () => '🌫️ Not on the trail map.',
-  'too-common': (e) => `🪵 "${e.answer}" is Kindling — too easy for the Deep Woods!`,
-  'judge-error': () => '📡 The ranger could not check that one — try another.',
+  taken: (e) => `🚫 ${e.by || 'Someone'} already hiked “${e.answer}”.`,
+  unknown: (e) => (e.why ? `🧭 “${e.text}”: ${e.why}` : null),
+  'too-common': (e) => `🪵 “${e.answer}” is too common to count here. Go rarer!`,
+  'judge-error': () => '📡 The radio crackled and the ranger missed that. Toss it again, or try another.',
 };
 // [icon, colour] confetti sets
 const PARTICLES = [['leaf', '#e9a23b'], ['maple', '#ef6a2e'], ['leaf', '#9fd97f'], ['maple', '#d9482f'], ['sparkles', '#ffd36a'], ['feather', '#efe3c8'], ['acorn', '#c48a52']];
 const GOLDEN_FX = [['sparkles', '#ffe58a'], ['star', '#ffcf4a'], ['antler', '#ffd66e'], ['sparkles', '#fff3c4']];
+const TOKEN_FX = [['token', '#ffe58a'], ['antler', '#ffcf4a'], ['sparkles', '#fff3c4'], ['star', '#ffb52e']];
 const DEEP_FX = [['pine', '#9fd97f'], ['leaf', '#4fd3c6'], ['sparkles', '#b9a2ff']];
+
+const fact = () => `<p class="moose-fact"><b>Moose fact</b>${esc(mooseFact())}</p>`;
+const TITLE = document.title;
 
 export class GameView {
   constructor(app) {
@@ -57,10 +63,22 @@ export class GameView {
     $('#seats').innerHTML = '';
     this.layoutKey = '';
     this.hideOverlay();
+    this.setToken(false);
+    $('#tracks').innerHTML = '';
+    document.title = TITLE;
+  }
+
+  /** Dress (or undress) the whole campsite for a Moose Token game. */
+  setToken(on) {
+    if (this.tokenOn === on) return;
+    this.tokenOn = on;
+    document.body.classList.toggle('token', on);
+    $('#sign-rack').innerHTML = rackSVG(on);
   }
 
   bind() {
     this.bound = true;
+    new ResizeObserver(() => { if (this.mounted) this.placeSeats(); }).observe($('#arena'));
     const input = $('#answer-input');
     input.addEventListener('input', () => { this.sendTyping(); if (!input.value.trim()) this.setHint(null); });
     $('#answer-form').addEventListener('submit', (e) => { e.preventDefault(); this.submit(); });
@@ -106,7 +124,7 @@ export class GameView {
       verified: () => `🧭 Ranger verified <b>${esc(h.answer)}</b>`,
       checking: () => '🧭 Ranger checking…',
       taken: () => `🚫 <b>${esc(h.answer)}</b> already hiked${h.by ? ' by ' + esc(h.by) : ''}`,
-      banned: () => `🪵 <b>${esc(h.answer)}</b> is ${TIER_NAME[h.tier] || 'too common'} — banned here`,
+      banned: () => `🪵 <b>${esc(h.answer)}</b> is too common to count here`,
     }[h.status];
     if (!txt) return this.setHint(null);
     el.className = 'answer-hint show ' + h.status;
@@ -135,7 +153,7 @@ export class GameView {
     if (!this.isMyTurn()) {
       if (performance.now() - this.lastHintAt > 1500) {
         this.lastHintAt = performance.now();
-        toast(g?.stage === 'turn' ? '✋ Hold your answer — the moose isn\'t at your stump yet!' : '✋ Not your turn yet — keep it ready!');
+        toast('✋ Hold that answer until the moose reaches your stump.');
       }
       input.classList.remove('shake'); void input.offsetWidth; input.classList.add('shake');
       return;
@@ -152,6 +170,7 @@ export class GameView {
     }
     const g = s.game;
     if (!g) return;
+    this.setToken(!!g.token);
     this.renderSeats(s);
     this.renderSign(g);
     this.renderHud(s);
@@ -175,36 +194,66 @@ export class GameView {
     const meP = s.players.find((p) => p.id === this.me);
     bar.classList.toggle('spectating', !meP || meP.spectator || (!meP.alive && g.stage !== 'over'));
     const narrow = innerWidth < 520;
-    $('#answer-input').placeholder = !meP || meP.spectator ? (narrow ? '👀 Watching — join next game' : '👀 Watching from the treeline — you\'ll join next game')
-      : !meP.alive ? (narrow ? '👻 Out — cheer them on!' : '👻 Out of the woods — cheer from the ghost log!')
-      : mine ? (narrow ? '🔥 Your turn — type & Enter!' : '🔥 YOUR TURN — type an answer and hit Enter!')
-      : (narrow ? 'Pre-type your answer…' : 'Pre-type your answer… the moose is coming');
+    $('#answer-input').placeholder = !meP || meP.spectator ? (narrow ? 'Watching. You join next game' : 'Watching from the treeline. You\'ll join the next game')
+      : !meP.alive ? (narrow ? 'You\'re out. Cheer them on!' : 'You\'re out of the woods. Cheer from the ghost log!')
+      : mine ? (narrow ? 'Your turn! Type and hit Enter' : 'Your turn! Type an answer and hit Enter')
+      : (narrow ? 'Get an answer ready…' : 'Get an answer ready, the moose is coming…');
   }
 
-  layout(s) {
-    const g = s.game;
-    const order = g.order;
-    const N = order.length;
-    const myIdx = Math.max(0, order.indexOf(this.me));
-    const pos = new Map();
-    order.forEach((pid, i) => {
-      const a = Math.PI / 2 + ((i - myIdx) * 2 * Math.PI) / N;
-      const narrow = innerWidth < 820;
-      pos.set(pid, { x: 50 + (narrow ? 37 : 40) * Math.cos(a), y: 52 + (narrow ? 29 : 30) * Math.sin(a) });
-    });
-    return pos;
+  /** Where each camper sits, as an angle: you at the bottom, everyone else clockwise from there. */
+  angles(order) {
+    const mine = Math.max(0, order.indexOf(this.me));
+    return new Map(order.map((pid, i) => [pid, Math.PI / 2 + ((i - mine) * 2 * Math.PI) / order.length]));
+  }
+
+  /** Fit the ring of stumps, and the fire inside it, to whatever room the clearing has right now. */
+  placeSeats() {
+    const arena = $('#arena'), aw = arena.clientWidth, ah = arena.clientHeight;
+    const order = [...this.seatEls.keys()];
+    if (!order.length || !aw || !ah) return;
+    const pct = (px, of) => (px / of) * 100;
+    const mineEl = this.seatEls.get(this.me) || this.seatEls.get(order[0]);
+    let seatW = Math.round(Math.max(58, Math.min(124, aw * 0.17, ah * 0.2)));
+    let h, hMine, top, bottom;
+    for (let i = 0; i < 4; i++) {
+      arena.style.setProperty('--seat-w', seatW + 'px');
+      h = Math.max(...[...this.seatEls.values()].map((el) => el.offsetHeight)); hMine = mineEl.offsetHeight;
+      top = pct(h * 0.58 + 38, ah); bottom = 100 - pct(hMine * 0.42 + 5, ah); // 38: room for a speech bubble
+      // in a full ring on a short screen, one camper's hat would cover the points of the camper behind: sit smaller
+      const spare = ((bottom - top) / 100) * ah * 0.7 - h;
+      if (order.length < 7 || spare >= -4 || seatW <= 58) break;
+      seatW = Math.max(58, Math.round(seatW + spare * 0.55));
+    }
+    arena.style.setProperty('--moose-w', Math.round(Math.max(88, Math.min(176, seatW * 1.5))) + 'px');
+    const cy = (top + bottom) / 2, ry = (bottom - top) / 2, rx = Math.min(40, 50 - pct(seatW / 2 + 10, aw));
+    this.positions = new Map();
+    for (const [pid, a] of this.angles(order)) {
+      const p = { x: 50 + rx * Math.cos(a), y: cy + ry * Math.sin(a) };
+      this.positions.set(pid, p);
+      const el = this.seatEls.get(pid);
+      el.style.left = p.x + '%'; el.style.top = p.y + '%'; el.style.zIndex = Math.round(p.y / 10);
+      el.classList.toggle('east', p.x > 52); // everyone holds their marshmallow toward the fire
+    }
+    // the fire burns between your ears and whoever sits opposite
+    const floor = (bottom / 100) * ah - hMine * 0.58, ceil = order.length % 2 ? 0 : (top / 100) * ah + h * 0.42;
+    const fireW = Math.max(64, Math.min(140, aw * 0.24, (floor - ceil) * 1.15));
+    arena.style.setProperty('--fire-w', fireW + 'px');
+    arena.style.setProperty('--fire-y', Math.max(ceil + fireW * 0.42, floor - fireW * 0.42) + 'px');
+    const g = this.state?.game;
+    this.mooseAt = { x: -1, y: -1 };
+    if (g?.turn && (g.stage === 'turn' || g.stage === 'judging')) this.moveMooseTo(g.turn.pid); else this.moveMooseHome();
   }
 
   renderSeats(s) {
     const g = s.game;
     const cat = this.app.catalog;
-    const key = g.order.join(',') + '|' + this.me + '|' + (innerWidth < 820);
+    const key = g.order.join(',') + '|' + this.me;
     const seats = $('#seats');
-    if (key !== this.layoutKey) {
+    const seatsAreNew = key !== this.layoutKey;
+    if (seatsAreNew) {
       this.layoutKey = key;
       seats.innerHTML = '';
       this.seatEls.clear();
-      this.positions = this.layout(s);
       for (const pid of g.order) {
         const el = document.createElement('div');
         el.className = 'seat' + (pid === this.me ? ' mine' : '');
@@ -212,10 +261,7 @@ export class GameView {
         el.innerHTML = `<div class="bubble last hidden"></div><div class="bubble typing hidden"></div>
           <div class="stump"><svg class="ring hidden" viewBox="0 0 100 100"><circle class="bg" cx="50" cy="50" r="44"/><circle class="fg" cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="100" stroke-dashoffset="0"/></svg>
           <span class="crown hidden">${icon('crown')}</span><span class="ghost">${icon('ghost')}</span><span class="mascot-slot"></span>${stumpSVG()}</div>
-          <div class="plate"></div><div class="lives"></div><div class="meter"><i></i></div><div class="wrongs"></div>`;
-        const p = this.positions.get(pid);
-        el.style.left = p.x + '%';
-        el.style.top = p.y + '%';
+          <div class="plate"></div><div class="seat-row"><div class="lives"></div><span class="pts-tag"></span><span class="streak-tag hidden"></span></div><div class="wrongs"></div>`;
         seats.appendChild(el);
         this.seatEls.set(pid, el);
       }
@@ -226,8 +272,8 @@ export class GameView {
       const el = this.seatEls.get(pid);
       if (!p || !el) continue;
       const slot = el.querySelector('.mascot-slot');
-      const look = p.equipped.mascot + '/' + p.equipped.hat;
-      if (slot.dataset.look !== look) { slot.dataset.look = look; slot.innerHTML = mascotSVG(p.equipped.mascot, p.equipped.hat); }
+      const look = Object.values(p.equipped).join('/');
+      if (slot.dataset.look !== look) { slot.dataset.look = look; slot.innerHTML = camperSVG(p.equipped.mascot, p.equipped.hat, { scarf: bannerColor(p.equipped.banner, cat) }); }
       el.classList.toggle('dead', !p.alive);
       el.classList.toggle('off', !p.connected || p.left);
       el.classList.toggle('active', !!g.turn && g.turn.pid === pid && (g.stage === 'turn' || g.stage === 'judging'));
@@ -241,13 +287,17 @@ export class GameView {
       let lives = '';
       for (let i = 0; i < p.maxLives; i++) lives += `<span class="life ${i < p.lives ? '' : 'lost'}">${i < p.lives ? LIFE : LOST}</span>`;
       el.querySelector('.lives').innerHTML = p.alive ? lives : `<small>#${p.placement ?? '–'}</small>`;
-      // meter
-      const meter = el.querySelector('.meter');
+      // the marshmallow on their stick browns as they get closer to an extra life
       const goal = s.settings.extraLifeGoal;
-      meter.classList.toggle('hidden', !s.settings.extraLives || !p.alive);
-      meter.classList.toggle('max', p.lives >= p.maxLives);
-      meter.querySelector('i').style.width = Math.min(100, (p.meter / goal) * 100) + '%';
-      meter.title = p.lives >= p.maxLives ? 'Max lives!' : `Marshmallow: ${p.meter}/${goal}`;
+      slot.style.setProperty('--roast', s.settings.extraLives ? (p.lives >= p.maxLives ? 1 : Math.min(1, p.meter / goal)).toFixed(2) : '0');
+      el.querySelector('.pts-tag').textContent = `${p.score.toLocaleString()} pts`;
+      const streak = el.querySelector('.streak-tag');
+      if (streak.dataset.n !== String(p.streak)) { // re-adding the text replays its little pop
+        streak.dataset.n = String(p.streak);
+        streak.classList.toggle('hidden', !(p.streak >= 3));
+        streak.textContent = `×${p.streak}`;
+        streak.title = `Hot trail: ${p.streak} good answers in a row`;
+      }
       // last answer bubble
       const last = el.querySelector('.bubble.last');
       const typingVisible = !el.querySelector('.bubble.typing').classList.contains('hidden');
@@ -267,6 +317,7 @@ export class GameView {
       crown.classList.toggle('hidden', !(((g.nextPicker || g.leaderId) === pid) && p.alive));
       if (!isTurn) this.hideTyping(pid);
     }
+    if (seatsAreNew) this.placeSeats();
   }
 
   renderSign(g) {
@@ -279,31 +330,34 @@ export class GameView {
       const sign = $('#trail-sign');
       sign.classList.remove('swing'); void sign.offsetWidth; sign.classList.add('swing');
     }
-    $('#cat-src').innerHTML = `${esc(c.sourceLabel || c.source)}${c.total ? ` · <b class="count-tick">${c.total.toLocaleString()}</b> answers across 5 tiers` : ''}${c.complete === false ? ' · <span class="scouting"><span class="spin">🧭</span> ranger still scouting deeper…</span>' : ''}`;
+    $('#cat-src').innerHTML = `${esc(c.sourceLabel || c.source)}${c.total ? `: <b class="count-tick">${c.total.toLocaleString()}</b> answers` : ''}${c.complete === false ? ' <span class="scouting"><span class="spin">🧭</span> and still scouting</span>' : ''}`;
     const minIdx = ['kindling', 'trailhead', 'backcountry', 'deepwoods', 'golden'].indexOf(g.minTier || mode.minTier || 'kindling');
     $('#tier-chips').innerHTML = ['kindling', 'trailhead', 'backcountry', 'deepwoods', 'golden'].map((t, i) =>
-      `<span class="tier-chip ${i < minIdx ? 'banned' : ''}" style="--tc:${tierVar(t)}" title="${TIER_NAME[t]}">${TIER_ICON[t]} ${TIER_NAME[t]} <span class="n">${(c.counts?.[t] ?? 0).toLocaleString()}</span></span>`).join('');
+      `<span class="tier-chip ${i < minIdx ? 'banned' : ''}" data-t="${t}" style="--tc:${tierVar(t)}" title="${TIER_NAME[t]}: ${this.pts(t)} points">${TIER_ICON[t]} <span class="lbl">${TIER_NAME[t]}</span> <span class="n">${(c.counts?.[t] ?? 0).toLocaleString()}</span></span>`).join('');
   }
+
+  pts(tier) { return this.app.catalog.tiers.find((t) => t.key === tier)?.pts ?? ''; }
 
   renderHud(s) {
     const g = s.game;
     const cat = this.app.catalog;
     const mode = cat.modes[s.settings.mode];
     const lim = s.settings.roundLimit;
-    let html = `<span class="pill">${mode.icon} ${esc(mode.name)} · Round <b>${g.round}</b>${lim && !g.duel ? ` of ${lim}` : ''}</span>`;
+    let html = g.token ? `<span class="pill token-pill">🪙 Moose Token! Every right answer is golden</span>` : '';
+    html += `<span class="pill">${mode.icon} ${esc(mode.name)}, round <b>${g.round}</b>${lim && !g.duel ? ` of ${lim}` : ''}</span>`;
     if (s.settings.gimmick !== 'none') {
       const gm = cat.gimmicks[s.settings.gimmick];
       const n = g.specialIn;
       const every = s.settings.specialEvery;
       const label = every === 0 ? '<b>every turn</b>' : every === 1 ? '<b>every round</b>' : n === 0 ? 'now!' : `in <b>${n}</b> round${n === 1 ? '' : 's'}`;
-      html += `<span class="pill">${gm.icon} ${esc(gm.name)} ${label}${g.echoFrom && s.settings.gimmick === 'echotrail' ? ` · echo: “${esc(g.echoFrom)}”` : ''}</span>`;
+      html += `<span class="pill">${gm.icon} ${esc(gm.name)} ${label}${g.echoFrom && s.settings.gimmick === 'echotrail' ? `, echoing “${esc(g.echoFrom)}”` : ''}</span>`;
     }
     if (g.ranked) html += '<span class="pill">🏅 <b>Ranked</b></span>';
-    if (g.duel) html += `<span class="pill duel-pill">⚔️ One-bank duel · <b>${g.remaining ?? '?'}</b> answers left${g.category?.complete === false ? ' (+ still scouting)' : ''} — clear it and it's a tie</span>`;
-    else html += `<span class="pill">🗺️ <b>${g.used}</b> answers hiked${g.trailLeft != null ? ` · new trail in <b>${g.trailLeft}</b>` : ''}</span>`;
+    if (g.duel) html += `<span class="pill duel-pill" title="Name every answer on the trail and it's a tie">⚔️ <b>${g.remaining ?? '?'}</b> answers left${g.category?.complete === false ? ' and still scouting' : ''}</span>`;
+    else html += `<span class="pill">🗺️ <b>${g.used}</b> answers hiked${g.trailLeft != null ? `, new trail in <b>${g.trailLeft}</b>` : ''}</span>`;
     html += '<button class="pill hud-radio" data-radio>📻 Radio & Trail Log</button>';
     // the host can call it a night (not in ranked games, which play to the last camper)
-    if (s.hostId === this.me && !g.ranked && !s.quick && g.stage !== 'over') html += '<button class="pill hud-end" data-endgame title="End the game now — standings by lives, then points">🌙 End game</button>';
+    if (s.hostId === this.me && !g.ranked && !s.quick && g.stage !== 'over') html += '<button class="pill hud-end" data-endgame title="End the game now. Most lives wins, then most points">🌙 End game</button>';
     $('#hud').innerHTML = html;
     $('#hud [data-endgame]')?.addEventListener('click', () => this.confirmEnd());
     // the same option in the sidebar, which no overlay covers (intro, a long Leader's Pick)
@@ -333,31 +387,31 @@ export class GameView {
     for (let i = 0; i < p.maxLives; i++) lives += `<span class="life ${i < p.lives ? '' : 'lost'}">${i < p.lives ? LIFE : LOST}</span>`;
     const goal = s.settings.extraLifeGoal;
     const meter = s.settings.extraLives && p.alive
-      ? `<div class="me-meter">🍡 ${p.lives >= p.maxLives ? 'Max lives!' : `${p.meter}/${goal}`}<div class="meter ${p.lives >= p.maxLives ? 'max' : ''}"><i style="width:${Math.min(100, (p.meter / goal) * 100)}%"></i></div></div>` : '';
-    el.innerHTML = `${mascotSVG(p.equipped.mascot, p.equipped.hat)}<div><div class="me-lives">${p.spectator ? '👀' : p.alive ? lives : '👻'}</div>${meter}<div class="me-meter">${p.score} pts</div></div>`;
+      ? `<div class="me-meter" title="Fill it for an extra life">🍡 ${p.lives >= p.maxLives ? 'Fully roasted' : `${p.meter}/${goal}`}<div class="meter ${p.lives >= p.maxLives ? 'max' : ''}"><i style="width:${Math.min(100, (p.meter / goal) * 100)}%"></i></div></div>` : '';
+    el.innerHTML = `${mascotSVG(p.equipped.mascot, p.equipped.hat)}<div><div class="me-lives">${p.spectator ? '👀' : p.alive ? lives : '👻'}<span class="me-score">${p.score.toLocaleString()} pts</span>${p.streak >= 3 ? `<span class="streak-tag" title="Hot trail: ${p.streak} good answers in a row">×${p.streak}</span>` : ''}</div>${meter}</div>`;
   }
 
   renderLog(g) {
     const ol = $('#trail-log');
     const items = g.log.slice().reverse().map((l) =>
-      `<li style="--tc:${tierVar(l.tier)}"><span>${TIER_ICON[l.tier]} <b>${esc(l.text)}</b><small>${esc(l.name)} · ${TIER_NAME[l.tier]}</small></span><b class="pts">+${l.pts}</b></li>`);
+      `<li style="--tc:${tierVar(l.tier)}"><span>${TIER_ICON[l.tier]} <b>${esc(l.text)}</b><small>${esc(l.name)}, ${TIER_NAME[l.tier]}</small></span><b class="pts">+${l.pts}</b></li>`);
     let html = '';
     if (g.category) html += `<li class="log-head">🪧 ${esc(g.category.prompt)}</li>`;
     html += items.join('') || '<li class="muted" style="border:0;background:none">No answers on this trail yet.</li>';
     if (this.reveal && this.reveal.prompt !== g.category?.prompt) {
-      html += `<li class="log-head">🔦 Left on the last trail (${esc(this.reveal.prompt)})</li>` + this.reveal.items.map((r) =>
+      html += `<li class="log-head">🔦 Nobody found these (${esc(this.reveal.prompt)})</li>` + this.reveal.items.map((r) =>
         `<li class="reveal" style="--tc:${tierVar(r.tier)}"><span>${TIER_ICON[r.tier]} ${esc(r.text)}${r.note ? `<small>${esc(r.note)}</small>` : ''}</span><small>${TIER_NAME[r.tier]}</small></li>`).join('');
     }
     ol.innerHTML = html;
   }
 
   // ------------------------------------------------------------ overlays
-  showOverlay(key, html) {
+  showOverlay(key, html, bare = false) {
     const ov = $('#stage-overlay');
     let fresh = false;
     if (this.overlayKey !== key) {
       this.overlayKey = key;
-      ov.innerHTML = `<div class="overlay-card panel">${html}</div>`;
+      ov.innerHTML = bare ? html : `<div class="overlay-card paper">${html}</div>`;
       fresh = true;
     }
     ov.classList.add('show');
@@ -369,7 +423,14 @@ export class GameView {
     const g = s.game;
     const byId = new Map(s.players.map((p) => [p.id, p]));
     if (g.stage === 'intro') {
-      this.showOverlay('intro', `<div class="big">🔥 Lighting the campfire…</div><div class="count" id="intro-count">3</div><div class="muted">Pre-type answers anytime — hit Enter when the moose reaches you!</div>`);
+      if (g.token) {
+        this.showOverlay('intro-token', `<div class="token-found"><div class="rays"></div><div class="coin">${tokenSVG()}</div>
+          <h2>${g.token.pid === this.me ? 'You found' : `${esc(g.token.name)} found`} a Moose Token!</h2>
+          <p>That was a 1 in ${(this.tokenOdds || this.app.catalog.tokenOdds).toLocaleString()} pull. The whole campsite is golden now, and every right answer is a Golden Antler.</p>
+          <div class="count" id="intro-count"></div></div>`, true);
+        return;
+      }
+      this.showOverlay('intro', `<div class="big">Lighting the campfire…</div><div class="count" id="intro-count">3</div><div class="muted">Type an answer whenever you like. Enter counts once the moose reaches you.</div>${fact()}`);
       return;
     }
     if (g.stage === 'picking' && g.special) {
@@ -377,7 +438,7 @@ export class GameView {
       if (g.special.leaderId === this.me) {
         const by = this.state.settings.pickBy;
         const { fresh } = this.showOverlay('pick-me-' + (this.pickRound = g.round), `<div class="big">🪓 ${by === 'rotate' ? 'Your turn to carve!' : by === 'random' ? 'The ranger picked you!' : 'You have the most lives!'}</div>
-          <p class="muted">Carve the next category onto the trail sign — the ranger scouts answers on the fly.</p>
+          <p class="muted">Carve any category onto the trail sign and the ranger will scout it.</p>
           <form id="pick-form" class="fg-row"><input id="pick-input" maxlength="90" placeholder="e.g. Name a pizza topping" autocomplete="off"><button class="btn btn-fire" type="submit">Carve it 🪓</button></form>
           <div class="suggest-chips" id="pick-sugg"></div>
           <div class="timer-bar"><i id="pick-timer"></i></div>`);
@@ -385,7 +446,9 @@ export class GameView {
           const inp = $('#pick-input');
           setTimeout(() => inp.focus(), 50);
           const chips = (list) => {
-            $('#pick-sugg').innerHTML = list.map((x) => `<button type="button" data-p="${esc(x)}">${esc(x)}</button>`).join('');
+            const box = $('#pick-sugg');
+            if (!box) return; // the sign was carved while the suggestions were on their way
+            box.innerHTML = list.map((x) => `<button type="button" data-p="${esc(x)}">${esc(x)}</button>`).join('');
             $$('#pick-sugg [data-p]').forEach((b) => b.addEventListener('click', () => { sfx.chop(); this.app.socket.emit('leader:pick', { text: b.dataset.p }); }));
           };
           chips(g.special.suggestions || []);
@@ -407,18 +470,18 @@ export class GameView {
       } else {
         this.showOverlay('pick-' + g.special.leaderId, `<div class="big">🪓 ${esc(leader?.name || 'The leader')} is carving the next trail sign…</div>
           <div class="carving" id="carving"><span id="carving-text"></span><span class="caret"></span></div>
-          <div class="timer-bar"><i id="pick-timer"></i></div><p class="muted">${{ rotate: "Leader's Pick — everyone takes a turn carving.", random: "Leader's Pick — a random camper carves each time." }[this.state.settings.pickBy] || "Leader's Pick — the camper in the lead names the category!"}</p>`);
+          <div class="timer-bar"><i id="pick-timer"></i></div><p class="muted">${{ rotate: "Leader's Pick: everyone takes a turn carving.", random: "Leader's Pick: a random camper carves each time." }[this.state.settings.pickBy] || "Leader's Pick: the camper in the lead names the category."}</p>`);
         this.pickDeadline = performance.now() + (g.special.remainingMs || 0);
         this.pickTotal = g.special.totalMs || 40000;
       }
       return;
     }
     if (g.stage === 'generating' && g.special) {
-      const { ov } = this.showOverlay('gen-' + (g.special.generating || ''), `<div class="compass">🧭</div>
+      const { ov } = this.showOverlay('gen-' + (g.special.generating || ''), `<div class="scout"><div class="moose running flip"><div class="moose-inner">${mooseSVG()}</div></div></div>
         <div class="big">${g.special.type === 'echotrail' ? `📣 “${esc(g.special.from || '')}” echoes…` : '🌲 Scouting the trail…'}</div>
         <p class="muted" id="gen-prompt">${esc(g.special.generating || '')}</p>
-        <div class="gen-count" id="gen-count">0</div><div class="muted">answers found — the round starts the moment there are enough</div>
-        <div class="gen-tiers" id="gen-tiers"></div><div class="muted gen-meta" id="gen-meta"></div>`);
+        <div class="gen-count" id="gen-count">0</div><div class="muted">answers found. The round starts as soon as there are enough.</div>
+        <div class="gen-tiers" id="gen-tiers"></div><div class="muted gen-meta" id="gen-meta"></div>${fact()}`);
       this.onGenProgress(this.genInfo || { count: 0, counts: {} }); // draw the (empty) tier columns right away
       return ov;
     }
@@ -436,10 +499,10 @@ export class GameView {
     // live tier columns: watch the middle tiers fill up
     $('#gen-tiers').innerHTML = ['kindling', 'trailhead', 'backcountry', 'deepwoods', 'golden'].map((t) =>
       `<div class="gen-col" style="--tc:${tierVar(t)}"><i style="height:${Math.max(4, ((counts[t] || 0) / max) * 100)}%"></i><b>${(counts[t] || 0).toLocaleString()}</b><span>${TIER_ICON[t]}</span></div>`).join('');
-    const SRC = { ai: '🧭 AI ranger', wikidata: '🌐 Wikidata', wikipedia: '📒 Wikipedia', web: '🌐 web search', approx: '🧭 best guess' };
+    const SRC = { ai: '🧭 AI ranger', wikidata: '🌐 Wikidata', wikipedia: '📒 Wikipedia', web: '🌐 web search', approx: '🧭 closest match' };
     const src = (d.sources || []).map((s) => SRC[s] || s).join(' + ');
     const meta = $('#gen-meta');
-    if (meta) meta.textContent = `${src ? src + ' · ' : ''}${d.ms ? (d.ms / 1000).toFixed(1) + 's' : ''}`;
+    if (meta) meta.textContent = `${src ? src + ', ' : ''}${d.ms ? (d.ms / 1000).toFixed(1) + 's' : ''}`;
   }
 
   // ------------------------------------------------------------ typing
@@ -468,29 +531,45 @@ export class GameView {
 
   seatPos(pid) { return this.positions?.get(pid); }
 
-  /** The moose stands BESIDE the active stump (inner side), facing its camper — never on top of them. */
+  /**
+   * The moose stands beside the active stump, facing its camper. In a full ring there may be no room right next to
+   * them, so it takes the nearest spot that covers nobody else (and stays out of the fire).
+   */
   moveMooseTo(pid) {
     const p = this.seatPos(pid);
     if (!p) return;
-    const arena = $('#arena');
-    const seatEl = this.seatEls.get(pid);
-    const aw = arena?.clientWidth || 1000, ah = arena?.clientHeight || 600;
-    const seatW = seatEl?.offsetWidth || 100;
-    const mooseW = $('#moose')?.offsetWidth || 120;
-    const side = Math.abs(p.x - 50) < 3 ? (p.y > 50 ? -1 : 1) : p.x < 50 ? 1 : -1;
-    const dx = ((seatW * 0.5 + mooseW * 0.5) / aw) * 100;
-    const tx = Math.max(7, Math.min(93, p.x + side * dx));
-    const ty = Math.max(30, Math.min(92, p.y + (seatW * 0.42 / ah) * 100));
-    this.placeMoose(tx, ty, side > 0 ? 'left' : 'right');
+    const arena = $('#arena'), aw = arena.clientWidth || 1000, ah = arena.clientHeight || 600;
+    const mw = $('#moose').offsetWidth || 120, mh = mw * 0.94;
+    const px = (q) => ({ x: (q.x / 100) * aw, y: (q.y / 100) * ah });
+    const box = (id) => { const el = this.seatEls.get(id), c = px(this.positions.get(id)), w = el.offsetWidth, h = el.offsetHeight; return [c.x - w / 2, c.y - h * 0.58, c.x + w / 2, c.y + h * 0.42]; };
+    const overlap = (m, b) => Math.max(0, Math.min(m[2], b[2]) - Math.max(m[0], b[0])) * Math.max(0, Math.min(m[3], b[3]) - Math.max(m[1], b[1])) / (mw * mh);
+    const me = px(p), seatW = this.seatEls.get(pid)?.offsetWidth || 100;
+    const others = [...this.seatEls.keys()].filter((id) => id !== pid).map(box), own = box(pid);
+    const fw = parseFloat(arena.style.getPropertyValue('--fire-w')) || 100, fy = parseFloat(arena.style.getPropertyValue('--fire-y')) || ah / 2;
+    const fire = [aw / 2 - fw / 2, fy - fw / 2, aw / 2 + fw / 2, fy + fw / 2];
+    const inner = Math.abs(p.x - 50) < 3 ? (p.y > 50 ? -1 : 1) : p.x < 50 ? 1 : -1;
+    const near = seatW * 0.5 + mw * 0.5, footY = me.y + seatW * 0.42;
+    let best = null;
+    for (const side of [inner, -inner]) for (let far = 0; far <= aw * 0.3; far += 18) for (const dy of [0, -0.3, 0.3, -0.6, 0.6]) {
+      const x = me.x + side * (near + far), y = Math.min(ah - 6, Math.max(mh * 0.84, footY + dy * mh));
+      if (x - mw / 2 < 0 || x + mw / 2 > aw) continue;
+      const m = [x - mw * 0.46, y - mh * 0.8, x + mw * 0.46, y + mh * 0.12];
+      const cost = others.reduce((n, b) => n + overlap(m, b), 0) * 5 + overlap(m, fire) * 2.5 + overlap(m, own) * 5 + far / 260 + Math.abs(dy) * 0.35 + (side === inner ? 0 : 0.15);
+      if (!best || cost < best.cost) best = { cost, x, y, side };
+    }
+    if (!best) best = { x: Math.max(mw / 2, Math.min(aw - mw / 2, me.x + inner * near)), y: footY, side: inner };
+    this.placeMoose((best.x / aw) * 100, (best.y / ah) * 100, best.side > 0 ? 'left' : 'right');
   }
 
-  moveMooseHome() { this.placeMoose(innerWidth < 820 ? 30 : 38, 64, 'right'); } // waits beside the fire
+  /** Between turns the moose waits beside the fire. */
+  moveMooseHome() { this.placeMoose(innerWidth < 820 ? 26 : 35, 60, 'right'); }
 
   placeMoose(x, y, face) {
     const m = $('#moose');
     if (Math.abs(x - this.mooseAt.x) < 0.5 && Math.abs(y - this.mooseAt.y) < 0.5) return;
     m.classList.toggle('flip', x > this.mooseAt.x);
     m.classList.add('running');
+    if (this.mooseAt.x >= 0) this.leaveTracks(this.mooseAt, { x, y });
     clearTimeout(this.runT);
     this.runT = setTimeout(() => {
       m.classList.remove('running');
@@ -499,6 +578,35 @@ export class GameView {
     this.mooseAt = { x, y };
     m.style.left = x + '%';
     m.style.top = y + '%';
+  }
+
+  /** The Mivimoose has opinions. */
+  say(mood) {
+    const el = $('#moose-say'), text = mooseLine(mood);
+    if (!text) return;
+    el.textContent = text;
+    el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+    clearTimeout(this.sayT);
+    this.sayT = setTimeout(() => el.classList.remove('show'), 1700);
+  }
+
+  /** Hoof prints along the way from one stump to the next. */
+  leaveTracks(a, b) {
+    const box = $('#tracks'), w = box.clientWidth, h = box.clientHeight;
+    const dx = ((b.x - a.x) / 100) * w, dy = ((b.y - a.y) / 100) * h, len = Math.hypot(dx, dy);
+    if (len < 60) return;
+    const n = Math.min(12, Math.floor(len / 34)), turn = (Math.atan2(dy, dx) * 180) / Math.PI + 90;
+    for (let i = 1; i < n; i++) {
+      const t = i / n, side = i % 2 ? 7 : -7; // left hoof, right hoof
+      const el = document.createElement('i');
+      el.className = 'track';
+      el.style.cssText = `left:${(a.x + ((dx * t - (dy / len) * side) / w) * 100).toFixed(2)}%;top:${(a.y + ((dy * t + (dx / len) * side) / h) * 100).toFixed(2)}%;transform:rotate(${turn.toFixed(0)}deg);animation-delay:${(t * 0.38).toFixed(2)}s`;
+      el.style.opacity = '0';
+      el.innerHTML = `<svg viewBox="-9 -11 18 24"><path d="${TRACK}"/></svg>`;
+      box.appendChild(el);
+      setTimeout(() => el.remove(), 7600);
+    }
+    while (box.children.length > 60) box.firstChild.remove();
   }
 
   setTimerText(key) {
@@ -593,7 +701,14 @@ export class GameView {
     el.style.cssText = `left:${pt.x}%;top:${pt.y}%;--tc:${tierVar(tier)}`;
     el.innerHTML = html;
     $('#fx').appendChild(el);
-    setTimeout(() => el.remove(), 1700);
+    setTimeout(() => el.remove(), 1900);
+  }
+
+  cheer(pid) {
+    const el = this.seatEls.get(pid);
+    if (!el) return;
+    el.classList.remove('cheer'); void el.offsetWidth; el.classList.add('cheer');
+    setTimeout(() => el.classList.remove('cheer'), 750);
   }
 
   burst(x, y, n = 26, set = PARTICLES) {
@@ -617,16 +732,19 @@ export class GameView {
     switch (ev.type) {
       case 'gamestart':
         this.introEnd = performance.now() + (ev.introMs || 3000);
+        this.tokenOdds = ev.odds;
         this.reveal = null;
         this.mooseAt = { x: -1, y: -1 };
         this.moveMooseHome();
-        sfx.crackle(8, 0.2);
+        if (ev.token) sfx.token(); else sfx.crackle(8, 0.2);
         break;
       case 'category':
         sfx.newCategory();
         this.genInfo = null;
+        $('#answer-input').value = ''; // whatever is in the box was meant for the last sign
+        this.setHint(null);
         for (const pid of this.seatEls.keys()) this.hideTyping(pid);
-        if (ev.reason === 'leader') toast(`🪓 ${ev.by || 'The leader'} carved: “${ev.category.prompt}”${ev.ms != null ? ` — ready in ${(ev.ms / 1000).toFixed(1)}s` : ''}`, 'good');
+        if (ev.reason === 'leader') toast(`🪓 ${ev.by || 'The leader'} carved “${ev.category.prompt}”`, 'good');
         if (ev.reason === 'echo') toast(`📣 “${ev.from}” echoed into: ${ev.category.prompt}`, 'good');
         break;
       case 'turn': {
@@ -634,6 +752,8 @@ export class GameView {
         this.setTimer(ev.pid, ev.turnId, ev.remainingMs, ev.totalMs, ev.hidden, false, true);
         this.moveMooseTo(ev.pid);
         this.setHint(null);
+        sfx.hooves();
+        document.title = mine ? `Your turn! | ${TITLE}` : TITLE; // so a camper in another tab notices
         if (mine) {
           sfx.yourTurn();
           const inp = $('#answer-input');
@@ -657,14 +777,19 @@ export class GameView {
       case 'accept': {
         this.hideTyping(ev.pid);
         sfx.accept(ev.tier);
-        this.floatText(ev.pid, `+${ev.pts}<small>${TIER_ICON[ev.tier]} ${TIER_NAME[ev.tier]}${ev.fuzzy ? ' (close enough!)' : ''}</small>`, ev.tier);
+        this.cheer(ev.pid);
+        this.floatText(ev.pid, `+${ev.pts}<small>${TIER_ICON[ev.tier]} ${TIER_NAME[ev.tier]}</small>${(ev.bonuses || []).map((b) => `<em>${b.icon} ${esc(b.name)} +${b.pts}</em>`).join('')}`, ev.tier);
         const pt = this.arenaPoint(ev.pid);
-        if (ev.tier === 'deepwoods' || ev.tier === 'golden') this.burst(pt.x, pt.y, 12, ev.tier === 'golden' ? GOLDEN_FX : DEEP_FX);
-        if (ev.tier === 'golden') {
+        const inToken = !!s?.game?.token;
+        const has = (k) => (ev.bonuses || []).some((b) => b.key === k);
+        this.say(ev.tier === 'golden' ? 'golden' : has('shave') ? 'shave' : ev.tier === 'deepwoods' ? 'deepwoods' : ev.streak >= 5 && has('streak') ? 'streak' : '');
+        if (ev.tier === 'deepwoods' || ev.tier === 'golden') this.burst(pt.x, pt.y, 14, inToken ? TOKEN_FX : ev.tier === 'golden' ? GOLDEN_FX : DEEP_FX);
+        // in a token game everything is golden, so the big banner is kept for the trail's own Golden Antler
+        if (ev.tier === 'golden' && (!inToken || ev.note !== undefined)) {
           const who = s?.players.find((p) => p.id === ev.pid);
           const el = document.createElement('div');
           el.className = 'golden-banner';
-          el.innerHTML = `<b>🦌 GOLDEN ANTLER! 🦌</b>${esc(who?.name || '')} found <b style="font-size:1.3rem;display:inline">${esc(ev.answer)}</b>${ev.note ? `<i>${esc(ev.note)}</i>` : ''}`;
+          el.innerHTML = `<b>🦌 Golden Antler! 🦌</b>${esc(who?.name || '')} found “${esc(ev.answer)}”${ev.note ? `<i>${esc(ev.note)}</i>` : ''}`;
           $('#fx').appendChild(el);
           setTimeout(() => el.remove(), 4300);
         }
@@ -676,23 +801,20 @@ export class GameView {
           this.setHint(null);
           inp.classList.add('good');
           setTimeout(() => inp.classList.remove('good'), 400);
-          if (ev.fuzzy) toast(`✨ Autocorrected “${ev.typed}” → ${ev.answer}`, 'good');
-          else if (ev.judged) toast(`🧭 The ranger verified “${ev.answer}” — it wasn't even on the map!`, 'good');
+          if (ev.fresh) toast(`🧭 “${ev.answer}” wasn't on the map. The ranger checked, and it counts!`, 'good');
+          else if (ev.fuzzy) toast(`✨ Read “${ev.typed}” as ${ev.answer}`, 'good');
         }
         break;
       }
-      case 'goldenmoved':
-        toast('🦌 The ranger found something nichier — the Golden Antler wandered deeper into the woods…');
-        sfx.echo();
-        break;
       case 'reject': {
         sfx.reject(ev.reason);
+        this.say(ev.reason);
         if (ev.pid === this.me) {
           const inp = $('#answer-input');
           inp.classList.remove('shake'); void inp.offsetWidth; inp.classList.add('shake');
           // keep the text so a typo can be fixed with one keystroke
-          const fn = REJECT_TEXT[ev.reason];
-          if (fn && ev.reason !== 'unknown') toast(fn(ev), 'err');
+          const msg = REJECT_TEXT[ev.reason]?.(ev);
+          if (msg) toast(msg, 'err');
         }
         break;
       }
@@ -713,7 +835,7 @@ export class GameView {
         setTimeout(() => pt.remove(), 1400);
         this.hideTyping(ev.pid);
         if (ev.eliminated) setTimeout(() => sfx.howl(), 650);
-        if (ev.pid === this.me) toast(ev.eliminated ? `💥 Your moose popped — you're out! Placed #${ev.placement}.` : `💥 POOF! You lost a life (${ev.lives} left).`, 'err');
+        if (ev.pid === this.me) toast(ev.eliminated ? `💥 Your moose popped and you're out, in place ${ev.placement}.` : `💥 POOF! You lost a life (${ev.lives} left).`, 'err');
         this.reveal = { prompt: ev.prompt, items: ev.reveal || [] };
         setTimeout(() => {
           m.classList.remove('poof');

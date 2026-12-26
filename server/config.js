@@ -1,14 +1,13 @@
 'use strict';
 // Shared game constants: tiers, modes, gimmicks, defaults.
 
-// Five tiers — same count and point ladder as Krillion's rarity system,
-// re-skinned for the campsite.
+// Five tiers, after Krillion's rarity system, re-skinned for the campsite. Bonuses on top: scoring.js.
 const TIERS = [
   { key: 'kindling',    name: 'Kindling',      pts: 10,  color: '#d9b77e', icon: '🪵', blurb: 'The first thing everyone tosses on the fire.' },
   { key: 'trailhead',   name: 'Trailhead',     pts: 30,  color: '#8fcf6a', icon: '🥾', blurb: 'A well-worn path — plenty of hikers get here.' },
   { key: 'backcountry', name: 'Backcountry',   pts: 60,  color: '#46b3b0', icon: '🏕️', blurb: 'Off the beaten path. Only some campers find it.' },
-  { key: 'deepwoods',   name: 'Deep Woods',    pts: 85,  color: '#9b7bea', icon: '🌲', blurb: 'Genuinely obscure. Most campers never wander this far.' },
-  { key: 'golden',      name: 'Golden Antler', pts: 100, color: '#ffcc3d', icon: '🦌', blurb: 'The single nichest answer on the trail — and it can wander deeper as the ranger keeps scouting.' },
+  { key: 'deepwoods',   name: 'Deep Woods',    pts: 90,  color: '#9b7bea', icon: '🌲', blurb: 'Genuinely obscure. Most campers never wander this far.' },
+  { key: 'golden',      name: 'Golden Antler', pts: 150, color: '#ffcc3d', icon: '🦌', blurb: 'One hidden jackpot per trail: obscure but guessable, and never just the rarest thing on the list.' },
 ];
 const TIER_BY_KEY = Object.fromEntries(TIERS.map((t, i) => [t.key, { ...t, rank: i }]));
 
@@ -27,13 +26,13 @@ const MODES = {
   classic: {
     name: 'Campfire Classic',
     icon: '🔥',
-    desc: 'The original. A visible fuse every turn — answer before the moose poofs. New category after every poof.',
+    desc: 'The original. A visible fuse every turn: answer before the moose poofs. New category after every poof.',
     fuse: 'turn', fuseSec: 12, lives: 2, extraLives: true, rotateEvery: 0, minTier: 'kindling',
   },
   mystery: {
     name: 'Mystery Fuse',
     icon: '❓',
-    desc: 'A hidden fuse burns for the whole round. Nobody knows when the moose will blow — pass it fast!',
+    desc: 'A hidden fuse burns for the whole round. Nobody knows when the moose will blow, so pass it fast!',
     fuse: 'hidden', fuseSec: 30, lives: 2, extraLives: true, rotateEvery: 0, minTier: 'kindling',
   },
   wildfire: {
@@ -45,7 +44,7 @@ const MODES = {
   deepwoods: {
     name: 'Deep Woods',
     icon: '🌲',
-    desc: 'Kindling answers are banned — too easy! Only Trailhead or nicher counts. Longer fuse to think.',
+    desc: 'Kindling answers are too easy, so they don\'t count. Only Trailhead or rarer. Longer fuse to think.',
     fuse: 'turn', fuseSec: 16, lives: 2, extraLives: true, rotateEvery: 0, minTier: 'trailhead',
   },
   trailmix: {
@@ -57,7 +56,7 @@ const MODES = {
   duel: {
     name: 'Duel (1v1)',
     icon: '⚔️',
-    desc: 'Two campers, ONE question bank for the whole match. Trade answers until someone poofs — hike the entire bank and it is a tie.',
+    desc: 'Two campers, ONE question bank for the whole match. Trade answers until someone poofs. Hike the entire bank and it is a tie.',
     fuse: 'turn', fuseSec: 10, lives: 1, extraLives: false, rotateEvery: 0, minTier: 'kindling', duel: true,
   },
   lonewolf: {
@@ -74,7 +73,7 @@ const GIMMICKS = {
   leaderpick: {
     name: "Leader's Pick",
     icon: '🪓',
-    desc: 'On each special round a camper carves a brand-new category onto the trail sign — the one with the most lives, everyone in turn, or someone at random (your call) — and answers are generated on the fly.',
+    desc: 'On each special round a camper carves a brand-new category onto the trail sign, and the ranger maps it on the spot. You choose who carves: the camper with the most lives, everyone in turn, or someone at random.',
   },
   echotrail: {
     name: 'Echo Trail',
@@ -87,7 +86,7 @@ const SOURCES = {
   krillion: { name: 'Krillion Dailies', desc: 'Real daily prompts with thousands of tiered answers (default).' },
   campfire: { name: 'Campfire Classics', desc: 'Hand-built camping & outdoors categories.' },
   mixed: { name: 'Trail Mix (Both)', desc: 'Krillion dailies and Campfire Classics shuffled together.' },
-  custom: { name: 'My Field Guide', desc: 'Your own categories — handmade or AI-generated.' },
+  custom: { name: 'My Field Guide', desc: 'Your own categories, handmade or built by the ranger.' },
 };
 
 const DEFAULT_SETTINGS = {
@@ -99,7 +98,7 @@ const DEFAULT_SETTINGS = {
   lives: 2,
   fuseSec: 12,
   extraLives: true,
-  extraLifeGoal: 400,
+  extraLifeGoal: 500,
   typoTolerance: 'strong', // autocorrect: off | gentle | strong
   aiJudge: true,
   isPublic: false,

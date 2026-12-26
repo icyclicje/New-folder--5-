@@ -1,20 +1,21 @@
-// Mivimoose Party — all art is generated here as SVG (no image assets).
+// New Folder 5 — the cast: campers, hats, the moose, the campfire and the stumps, all drawn here as SVG.
+// (The landscape, tents, signs and the token live in scene.js.)
 // Style: storybook gouache. Soft gradients lit from the upper left, a warm campfire rim light from the
 // lower right, tinted (never black) outlines, eyes with irises and two catch-lights.
 
 let uid = 0;
-const nid = (p) => `${p}${++uid}`;
-const f1 = (n) => +n.toFixed(2);
+export const nid = (p) => `${p}${++uid}`;
+export const f1 = (n) => +n.toFixed(2);
 
 // ---------------------------------------------------------------- colour helpers
 const rgb = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 const hex = (r, g, b) => '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 export const mix = (a, b, t) => { const A = rgb(a), B = rgb(b); return hex(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t); };
-const lite = (c, t = 0.3) => mix(c, '#fff6ea', t);
-const deep = (c, t = 0.4) => mix(c, '#1c0d14', t);
-const RIM = '#ffb36b'; // campfire rim light
-const lin = (id, a, b, x2 = 0, y2 = 1) => `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
-const rad = (id, stops, cx = '40%', cy = '32%', r = '72%') => `<radialGradient id="${id}" cx="${cx}" cy="${cy}" r="${r}">${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}"${a < 1 ? ` stop-opacity="${a}"` : ''}/>`).join('')}</radialGradient>`;
+export const lite = (c, t = 0.3) => mix(c, '#fff6ea', t);
+export const deep = (c, t = 0.4) => mix(c, '#1c0d14', t);
+export const RIM = '#ffb36b'; // campfire rim light
+export const lin = (id, a, b, x2 = 0, y2 = 1) => `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}"><stop offset="0" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+export const rad = (id, stops, cx = '40%', cy = '32%', r = '72%') => `<radialGradient id="${id}" cx="${cx}" cy="${cy}" r="${r}">${stops.map(([o, c, a = 1]) => `<stop offset="${o}" stop-color="${c}"${a < 1 ? ` stop-opacity="${a}"` : ''}/>`).join('')}</radialGradient>`;
 const mirror = (svg) => `${svg}<g transform="matrix(-1 0 0 1 100 0)">${svg}</g>`;
 
 // ---------------------------------------------------------------- mascots
@@ -153,8 +154,8 @@ function face(a, ids) {
 }
 
 /** Palmate moose antler, local coords: base at (0,0), growing up and to the right. */
-const ANTLER = 'M0 0C3 -3 7 -5 11 -6C10 -10 10 -13 11.5 -16C12.8 -13.5 14 -11.5 15.5 -10.5C15 -17 16.5 -23 20 -27C21 -24 22 -22.5 23.5 -22C24.5 -26.5 27 -30 30.5 -31.5C30.8 -28 31 -26 31.5 -24.5C33.5 -28 36.5 -30 40 -30C39 -27 38.5 -25 38 -23.5C41 -25 44 -25.5 47 -24.5C45 -21.5 43.5 -19.5 41.5 -18.5C44 -18 46.5 -16.5 48 -14.5C44 -11 37 -9 30 -8.5C21 -7.5 12 -4 6 3Z';
-function antlerPair(lx, ly, rx, ry, s = 1, fill = null, line = '#7d6240', tilt = 0) {
+export const ANTLER = 'M0 0C3 -3 7 -5 11 -6C10 -10 10 -13 11.5 -16C12.8 -13.5 14 -11.5 15.5 -10.5C15 -17 16.5 -23 20 -27C21 -24 22 -22.5 23.5 -22C24.5 -26.5 27 -30 30.5 -31.5C30.8 -28 31 -26 31.5 -24.5C33.5 -28 36.5 -30 40 -30C39 -27 38.5 -25 38 -23.5C41 -25 44 -25.5 47 -24.5C45 -21.5 43.5 -19.5 41.5 -18.5C44 -18 46.5 -16.5 48 -14.5C44 -11 37 -9 30 -8.5C21 -7.5 12 -4 6 3Z';
+export function antlerPair(lx, ly, rx, ry, s = 1, fill = null, line = '#7d6240', tilt = 0) {
   let defs = '';
   if (!fill) { const g = nid('ant'); defs = `<defs>${lin(g, '#fbf0d6', '#cfb383')}</defs>`; fill = `url(#${g})`; }
   const one = (x, y, flip) => `<g transform="translate(${x} ${y}) scale(${flip ? -s : s} ${s}) rotate(${-tilt})"><path d="${ANTLER}" fill="${fill}" stroke="${line}" stroke-width="${f1(2 / s)}" stroke-linejoin="round"/><path d="M14 -10.5C22 -14 31 -15.5 41 -15" stroke="#fff" stroke-opacity=".45" stroke-width="${f1(1.4 / s)}" fill="none" stroke-linecap="round"/></g>`;
@@ -247,12 +248,21 @@ function hat(id) {
         ${antlerPair(36, 38.5, 64, 38.5, 0.8, `url(#${k})`, '#8a5c08', 8)}<path d="M24 42Q50 30 76 42" stroke="#d99a15" stroke-width="4.6" fill="none" stroke-linecap="round"/>
         <path d="M50 10.5c.6 3 1.6 4 4.6 4.6-3 .6-4 1.6-4.6 4.6-.6-3-1.6-4-4.6-4.6 3-.6 4-1.6 4.6-4.6Z" fill="#fff8d0" class="sparkle"/></g>`;
     }
+    case 'mooseking': {
+      const k = nid('mk'), gem = nid('mg');
+      return `<g><defs><linearGradient id="${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff6c2"/><stop offset=".5" stop-color="#ffcf45"/><stop offset="1" stop-color="#c98510"/></linearGradient>${rad(gem, [[0, '#d6fff4'], [0.5, '#3fd6b4'], [1, '#12786a']])}</defs>
+        ${antlerPair(35, 36, 65, 36, 0.86, `url(#${k})`, '#8a5c08', 8)}
+        <path d="M27 42 25.5 26.5 36 33 43 21.5 50 31.5 57 21.5 64 33 74.5 26.5 73 42Q50 34 27 42Z" fill="url(#${k})" ${ol('#c98510')}/>
+        <path d="M27.5 40Q50 32.5 72.5 40" stroke="#fff3c0" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".8"/>
+        <circle cx="50" cy="32.6" r="3.6" fill="url(#${gem})" stroke="#8a5c08" stroke-width="1.2"/><circle cx="36.6" cy="35.4" r="1.9" fill="#ff7d5c" stroke="#8a5c08" stroke-width=".9"/><circle cx="63.4" cy="35.4" r="1.9" fill="#ff7d5c" stroke="#8a5c08" stroke-width=".9"/>
+        <circle cx="25.5" cy="25.8" r="1.9" fill="#fff3c0"/><circle cx="43" cy="20.8" r="1.9" fill="#fff3c0"/><circle cx="57" cy="20.8" r="1.9" fill="#fff3c0"/><circle cx="74.5" cy="25.8" r="1.9" fill="#fff3c0"/></g>`;
+    }
     default: return '';
   }
 }
 
-/** A forest mascot head (with optional hat) as an SVG string. */
-export function mascotSVG(id = 'fox', hatId = 'none', cls = '') {
+/** The head's defs and drawing, in a 100×100 box. */
+function headParts(id, hatId) {
   const a = ANIMALS[id] || ANIMALS.fox;
   const ids = { head: nid('hd'), ear: nid('er'), muz: nid('mz'), eye: nid('ey'), blush: nid('bl'), clip: nid('cl'), nose: nid('ns'), stripe: nid('st') };
   const H = HEADS[a.head] || HEADS.round;
@@ -265,22 +275,84 @@ export function mascotSVG(id = 'fox', hatId = 'none', cls = '') {
     + lin(ids.nose, lite(a.nose, 0.3), deep(a.nose, 0.2))
     + lin(ids.stripe, '#ffffff', '#dcdce4')
     + `<clipPath id="${ids.clip}"><path d="${H}"/></clipPath>`;
-  return `<svg class="mascot ${cls}" viewBox="0 0 100 100" aria-hidden="true"><defs>${defs}</defs>
-    <ellipse cx="50" cy="94.5" rx="24" ry="3.6" fill="#000" opacity=".3"/>
-    ${a.antlers ? antlerPair(36, 38, 64, 38, 0.8, null, '#7d6240', 8) : ''}
+  const art = `${a.antlers ? antlerPair(36, 38, 64, 38, 0.8, null, '#7d6240', 8) : ''}
     ${ears(a, ids)}
     <path d="${H}" fill="url(#${ids.head})"/>
     <g clip-path="url(#${ids.clip})"><path d="${H}" fill="${RIM}" opacity=".55"/><path d="${H}" fill="url(#${ids.head})" transform="translate(-2.6 -3.2)"/>
       <ellipse cx="37" cy="38" rx="15" ry="8" fill="#fff" opacity=".13" transform="rotate(-24 37 38)"/></g>
     <path d="${H}" fill="none" stroke="${outline}" stroke-width="2.1" stroke-linejoin="round"/>
     ${face(a, ids)}
-    ${hat(hatId)}
-  </svg>`;
+    ${hat(hatId)}`;
+  return { a, ids, defs, art, outline };
 }
+
+/** A forest mascot head (with optional hat) as an SVG string. */
+export function mascotSVG(id = 'fox', hatId = 'none', cls = '') {
+  const { defs, art } = headParts(id, hatId);
+  return `<svg class="mascot ${cls}" viewBox="0 0 100 100" aria-hidden="true"><defs>${defs}</defs><ellipse cx="50" cy="94.5" rx="24" ry="3.6" fill="#000" opacity=".3"/>${art}</svg>`;
+}
+
+/** What sits behind each critter. Drawn at the right hip, in body coordinates. */
+function tail(id, a, fur, ol) {
+  const o = `stroke="${ol}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"`;
+  switch (id) {
+    case 'fox': return `<path d="M64 126C78 130 93 122 95 106C96.5 95 90 87 84 84C85 94 80 99 74 103C67 108 62 116 64 126Z" fill="${fur}" ${o}/><path d="M95 106C96.5 95 90 87 84 84C84.7 90 83 94 80 98C85 98 91 101 95 106Z" fill="${a.muzzle}"/>`;
+    case 'wolf': return `<path d="M64 127C78 130 91 122 92 107C93 97 88 91 82 88C83 97 79 101 73 105C66 110 62 117 64 127Z" fill="${fur}" ${o}/><path d="M92 107C93 97 88 91 82 88C82.5 93 81 97 78.5 100C83 100.5 88.5 103 92 107Z" fill="${deep(a.fur2, 0.25)}"/>`;
+    case 'raccoon': return `<path d="M64 126C78 131 93 123 94 107C94.8 97 88 89 81 90C85 99 79 103 73 106C66 110 62 117 64 126Z" fill="${fur}" ${o}/><g stroke="#35343d" stroke-width="5" stroke-linecap="butt" fill="none"><path d="M83.5 92.5q6 .5 9 7"/><path d="M83 102.5q6 3 8.5 10"/><path d="M75.5 107q4 6 4 17"/></g>`;
+    case 'skunk': return `<path d="M62 126C80 134 97 121 96 100C95 84 84 74 74 78C82 86 80 95 73 102C64 110 60 118 62 126Z" fill="${fur}" ${o}/><path d="M68 121C82 122 90 113 89 100C88 90 83 83 79 81" stroke="#f4f3f0" stroke-width="7" fill="none" stroke-linecap="round"/>`;
+    case 'beaver': return `<g transform="rotate(38 74 116)"><rect x="64" y="100" width="17" height="34" rx="8.5" fill="#4c3322" ${o}/><path d="M66 107l13 8M66 115l13 8M66 123l10 6M79 107l-13 8M79 115l-13 8M79 123l-10 6" stroke="#2f1d12" stroke-width="1.1" opacity=".7"/></g>`;
+    case 'otter': return `<path d="M62 124C76 134 92 132 97 120C88 124 80 120 72 112Z" fill="${fur}" ${o}/>`;
+    case 'lynx': return `<path d="M66 118C74 118 81 114 82 106C76 103 69 106 65 111Z" fill="${fur}" ${o}/><path d="M82 106C78.5 104 75 104.3 72 105.6C74 109 76.5 111.5 79.5 112.4C81 110.5 81.8 108.5 82 106Z" fill="#2a2018"/>`;
+    case 'bunny': return `<circle cx="72" cy="121" r="8" fill="${a.muzzle}" ${o}/>`;
+    case 'moose': return `<path d="M68 114C74 111 79 114 78 120C76 124 71 123 68 120Z" fill="${fur}" ${o}/>`;
+    default: return '';
+  }
+}
+
+/**
+ * A whole camper sitting on a stump: head, neckerchief (in the camper's banner colour), and a marshmallow on a
+ * stick that toasts as --roast goes from 0 to 1. viewBox 0 0 116 152; the feet hang over the stump's edge.
+ */
+export function camperSVG(id = 'fox', hatId = 'none', { scarf = '#c8402f', stick = true, cls = '' } = {}) {
+  const { a, ids, defs, art, outline } = headParts(id, hatId);
+  const b = nid('bd'), belly = nid('by'), sc = nid('sf'), mal = nid('ml'), toast = nid('to');
+  const o = `stroke="${outline}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"`;
+  const fur = `url(#${b})`;
+  const owl = id === 'owl', frog = id === 'frog', moose = id === 'moose';
+  const pad = frog ? a.muzzle : owl ? '#e8a13a' : moose ? '#2a1a0f' : lite(a.fur2, 0.1);
+  const foot = (x) => (owl
+    ? `<path d="M${x - 6} 141.5q2-6 6-6t6 6M${x} 135.5v6" stroke="#b9741c" stroke-width="3.4" fill="none" stroke-linecap="round"/>`
+    : `<ellipse cx="${x}" cy="139" rx="${id === 'bunny' ? 9.5 : 8.2}" ry="6" fill="${pad}" ${o}/>${moose ? `<path d="M${x} 134v9" stroke="#6b4a30" stroke-width="1.2"/>` : `<path d="M${x - 2.6} 141.8v-2.6M${x + 2.6} 141.8v-2.6" stroke="${outline}" stroke-width="1.2" stroke-linecap="round" opacity=".55"/>`}`);
+  const chest = id === 'skunk' ? '' : `<path d="M50 98C41 98 37.5 106 37.5 114C37.5 123 43 128 50 128C57 128 62.5 123 62.5 114C62.5 106 59 98 50 98Z" fill="url(#${belly})"/>`;
+  const armL = owl
+    ? `<path d="M31 95C22 102 19 115 24 125C31 122 35 113 36 103Z" fill="${fur}" ${o}/><path d="M25 118l5-3M23.5 111l6-2" stroke="${outline}" stroke-width="1.2" stroke-linecap="round" opacity=".5"/>`
+    : `<path d="M32 95C25 101 23.5 111 28 118C31 122 38 121 39 116.5C39.6 113.5 36.5 112 36 108Z" fill="${fur}" ${o}/>`;
+  const armR = stick
+    ? `<g class="roast-arm"><path d="M70 113 103 77" stroke="#5b3a20" stroke-width="2.8" stroke-linecap="round"/><path d="M70 113 103 77" stroke="#9a6a3e" stroke-width="1.1" stroke-linecap="round"/>
+      <g class="mallow" transform="rotate(42 102 78)"><rect x="95.5" y="68" width="13" height="17" rx="5.2" fill="url(#${mal})" stroke="#b8a58a" stroke-width="1.3"/><rect x="95.5" y="68" width="13" height="17" rx="5.2" fill="url(#${toast})" stroke="#6b3a18" stroke-width="1.3" style="opacity:var(--roast,0)"/><path d="M98.5 71.5v7" stroke="#fff" stroke-width="1.8" stroke-linecap="round" opacity=".7"/></g>
+      <path d="${owl ? 'M69 95C79 100 83 108 80 118C73 118 66 111 64 103Z' : 'M68 95C76 99 80 106 77.5 113.5C75.5 118.5 68.5 119 66.5 114.5C65.5 111.5 66 108 64 105Z'}" fill="${fur}" ${o}/></g>`
+    : `<path d="M68 95C75 101 76.5 111 72 118C69 122 62 121 61 116.5C60.4 113.5 63.5 112 64 108Z" fill="${fur}" ${o}/>`;
+  return `<svg class="camper ${cls}" viewBox="0 0 116 152" aria-hidden="true"><defs>${defs}
+    ${rad(b, [[0, lite(a.fur, 0.18)], [0.6, a.fur], [1, deep(a.fur2, 0.18)]], '38%', '25%', '85%')}${lin(belly, lite(a.muzzle, 0.2), mix(a.muzzle, a.fur, 0.25))}
+    <linearGradient id="${sc}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${lite(scarf, 0.2)}"/><stop offset="1" stop-color="${deep(scarf, 0.28)}"/></linearGradient>
+    ${lin(mal, '#fffdf6', '#e8dcc6')}${lin(toast, '#f0b562', '#8a4a1c')}</defs>
+    <g transform="translate(3 0)">${tail(id, a, fur, outline)}
+    <path d="M50 84C37 84 28 93 26.5 108C25 124 32 134 50 134C68 134 75 124 73.5 108C72 93 63 84 50 84Z" fill="${fur}" ${o}/>${chest}
+    <path d="M72.5 104C74 122 67 131.5 54 133.2" stroke="${RIM}" stroke-width="2.2" fill="none" stroke-linecap="round" opacity=".5"/>
+    <g><path d="M27 126C27 118.5 34 116.5 40 119.5C46 122.5 46.5 130 43 134.5L29 135.5Z" fill="${fur}" ${o}/><path d="M73 126C73 118.5 66 116.5 60 119.5C54 122.5 53.5 130 57 134.5L71 135.5Z" fill="${fur}" ${o}/></g>
+    ${foot(35)}${foot(65)}${armL}
+    <path d="M30 86Q50 101 70 86L67.5 96Q58 103 50.5 113Q42 103 32.5 96Z" fill="url(#${sc})" stroke="${deep(scarf, 0.6)}" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M36 95.5Q43 100.5 50 101Q57 100.5 64 95.5" stroke="#fff" stroke-opacity=".5" stroke-width="1.3" fill="none" stroke-dasharray="1.5 2.6" stroke-linecap="round"/>
+    ${armR}
+    <g class="head">${art}</g></g></svg>`;
+}
+
+/** A tiny critter badge that is only the paws, for empty seats and loading rows. */
+export const PAW = 'M12 12.5c-2.6 0-5.2 2.9-5.2 5.1 0 1.5 1.1 2.4 2.6 2.4 1 0 1.6-.5 2.6-.5s1.6.5 2.6.5c1.5 0 2.6-.9 2.6-2.4 0-2.2-2.6-5.1-5.2-5.1Z';
 
 // ---------------------------------------------------------------- moose
 /**
- * The Mivimoose — a round, inflatable moose in three-quarter view, facing left.
+ * Mivimoose — a round, inflatable moose in three-quarter view, facing left.
  * What makes it read as a moose: a long Roman-nosed muzzle ending in an overhanging bulb nose,
  * eyes set high near the antlers, a hairy bell under the chin, a shoulder hump with a mane,
  * broad scoop-shaped palmate antlers, and long legs with pale stockings and split hooves.
@@ -288,7 +360,7 @@ export function mascotSVG(id = 'fox', hatId = 'none', cls = '') {
  */
 export function mooseSVG() {
   const id = (p) => nid('m' + p);
-  const g = id('b'), h = id('h'), sheen = id('s'), leg = id('l'), legFar = id('f'), eg = id('e'), bl = id('c'), bulb = id('n'), ear = id('r'), nk = id('k'), ant = id('a'), antFar = id('d');
+  const g = id('b'), h = id('h'), sheen = id('s'), leg = id('l'), legFar = id('f'), eg = id('e'), bl = id('c'), bulb = id('n'), ear = id('r'), nk = id('k'), ant = id('a'), antFar = id('d'), scarf = id('w');
   const OL = '#2a160c';
   const legPath = (x, top, bot) => `M${x - 6.8} ${top}C${x - 6.6} ${top + 13} ${x - 4.8} ${bot - 15} ${x - 4.2} ${bot - 4.5}L${x + 4.2} ${bot - 4.5}C${x + 4.8} ${bot - 15} ${x + 6.6} ${top + 13} ${x + 6.8} ${top}Z`;
   const hoof = (x, bot) => `<path d="M${x - 4.4} ${bot - 5}H${x + 4.4}L${x + 5.2} ${bot}Q${x} ${bot + 1.4} ${x - 5.2} ${bot}Z" fill="#1d1009" stroke="${OL}" stroke-width="1.6" stroke-linejoin="round"/><path d="M${x} ${bot - 3.6}V${bot + 0.4}" stroke="#5a3a24" stroke-width="1"/>`;
@@ -306,7 +378,7 @@ export function mooseSVG() {
       ${lin(ear, '#7a4c2c', '#4e2f19')}
       ${lin(ant, '#fbf1d8', '#c9a874')}${lin(antFar, '#e9dbbb', '#b39364')}
       ${rad(eg, [[0, '#0d0806'], [0.55, '#0d0806'], [0.8, '#5a3216'], [1, '#2a170a']], '50%', '50%', '50%')}
-      ${rad(bl, [[0, '#ff8fa3', 0.5], [1, '#ff8fa3', 0]], '50%', '50%', '50%')}
+      ${rad(bl, [[0, '#ff8fa3', 0.5], [1, '#ff8fa3', 0]], '50%', '50%', '50%')}${lin(scarf, '#ea5442', '#a02318')}
     </defs>
     <ellipse class="m-shadow" cx="96" cy="141" rx="48" ry="5.5" fill="#000" opacity=".34"/>
     <g class="m-legs">${L('l2', 81, 96, 137, true)}${L('l4', 128, 96, 137, true)}${L('l1', 66, 98, 140)}${L('l3', 115, 98, 140)}</g>
@@ -323,6 +395,7 @@ export function mooseSVG() {
       <path d="M139.5 92C134.5 107.5 121 116 102 117" stroke="${RIM}" stroke-width="3" fill="none" stroke-linecap="round" opacity=".55"/>
       <path class="m-stretch" d="M104 58q6-6 12 0M124 76q5-5.5 10 0M92 109q6-5 12 0" stroke="#fff" stroke-opacity="0" stroke-width="2" fill="none" stroke-linecap="round"/>
     </g>
+    <g class="m-scarf"><path d="M59 84C68 97 90 94 99 66C106 76 107 92 95 116C80 112 64 101 59 84Z" fill="url(#${scarf})" stroke="#4a100c" stroke-width="2.2" stroke-linejoin="round"/><path d="M66 95C78 101 93 95 101 79" stroke="#fff3df" stroke-width="1.6" fill="none" stroke-dasharray="2 3.4" stroke-linecap="round" opacity=".85"/><g fill="#fff3df" opacity=".92"><circle cx="80" cy="103.5" r="1.7"/><circle cx="89" cy="101" r="1.7"/><circle cx="96" cy="94" r="1.7"/><circle cx="92" cy="108.5" r="1.7"/></g></g>
     <g class="m-head">
       <g class="m-ear m-ear-far"><path d="M80 46C86 39 94 35 102.5 35C99.5 42.5 92.5 48 83.5 50.5Z" fill="url(#${ear})" stroke="${OL}" stroke-width="2" stroke-linejoin="round"/>
       <path d="M84 46.2C88.2 42 93.2 39.3 98.4 38.7C95.4 42.8 90.6 45.8 85.6 47.6Z" fill="#c99872"/></g>
@@ -412,193 +485,6 @@ export function stumpSVG() {
     <path d="M18 23.5Q50 33.5 82 23.5" stroke="${RIM}" stroke-width="1.6" fill="none" opacity=".45" stroke-linecap="round"/>
     <path d="M14 16.5Q22 10 36 9" stroke="#fff" stroke-width="1.4" fill="none" opacity=".25" stroke-linecap="round"/>
   </svg>`;
-}
-
-// ---------------------------------------------------------------- scenery
-function rng(seed) { let s = seed; return () => ((s = (s * 9301 + 49297) % 233280) / 233280); }
-
-/** A stylised layered pine: apex at y-h, base at y. */
-function pinePath(x, y, h, w) {
-  const T = 4, R = [], Lft = [];
-  for (let t = 1; t <= T; t++) {
-    const yy = y - h + h * 0.86 * (t / T);
-    const ww = w * (0.32 + 0.68 * (t / T));
-    R.push([x + ww, yy]);
-    Lft.push([x - ww, yy]);
-    if (t < T) { R.push([x + ww * 0.42, yy - h * 0.035]); Lft.push([x - ww * 0.42, yy - h * 0.035]); }
-  }
-  const tw = Math.max(2, w * 0.09), base = y - h * 0.14;
-  const pts = [[x, y - h], ...R, [x + tw, base], [x + tw, y], [x - tw, y], [x - tw, base], ...Lft.reverse()];
-  return 'M' + pts.map(([a, b]) => `${a.toFixed(0)} ${b.toFixed(0)}`).join('L') + 'Z';
-}
-function pineRow(count, yBase, hMin, hMax, seed, jitter = 26) {
-  const r = rng(seed);
-  let d = '';
-  for (let i = 0; i < count; i++) {
-    const x = (i / count) * 1680 - 40 + r() * 40 - 20;
-    const h = hMin + r() * (hMax - hMin);
-    d += pinePath(x, yBase + r() * jitter, h, h * (0.3 + r() * 0.08));
-  }
-  return d;
-}
-function ridge(points, floor = 900) {
-  return `M0 ${floor}L` + points.map(([x, y]) => `${x} ${y}`).join('L') + `L1600 ${floor}Z`;
-}
-/** Moon-lit facets on the right slope of each peak (moon is to the upper right). */
-function facets(points) {
-  let d = '';
-  for (let i = 1; i < points.length - 1; i++) {
-    const [x, y] = points[i], [xl, yl] = points[i - 1], [xr, yr] = points[i + 1];
-    if (y < yl && y < yr) d += `M${x} ${y}L${xr} ${yr}L${(x + (xr - x) * 0.35).toFixed(0)} ${(yr + 18).toFixed(0)}Z`;
-  }
-  return d;
-}
-
-/** Stars live on their own layer so twinkling never repaints the landscape. */
-export function starsSVG() {
-  const r = rng(7);
-  let s = '';
-  for (let i = 0; i < 110; i++) {
-    const x = (r() * 1600).toFixed(0), y = (r() * 470).toFixed(0), z = r();
-    const rr = (z * 1.25 + 0.3).toFixed(2);
-    s += `<circle class="${z > 0.55 ? 'star' : ''}" style="animation-delay:${(r() * 5).toFixed(2)}s" cx="${x}" cy="${y}" r="${rr}" fill="${z > 0.85 ? '#ffe9c4' : '#f1ecff'}" opacity="${(0.35 + z * 0.6).toFixed(2)}"/>`;
-  }
-  for (const [x, y, k] of [[260, 120, 1], [610, 70, 0.8], [980, 150, 0.9], [1470, 90, 1.1], [420, 300, 0.7]]) {
-    s += `<path class="star" style="animation-delay:${(x % 5) / 2}s" d="M${x} ${y - 7 * k}C${x + 0.7 * k} ${y - 1.4 * k} ${x + 1.4 * k} ${y - 0.7 * k} ${x + 7 * k} ${y}C${x + 1.4 * k} ${y + 0.7 * k} ${x + 0.7 * k} ${y + 1.4 * k} ${x} ${y + 7 * k}C${x - 0.7 * k} ${y + 1.4 * k} ${x - 1.4 * k} ${y + 0.7 * k} ${x - 7 * k} ${y}C${x - 1.4 * k} ${y - 0.7 * k} ${x - 0.7 * k} ${y - 1.4 * k} ${x} ${y - 7 * k}Z" fill="#fff6dc"/>`;
-  }
-  return `<svg class="stars-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${s}</svg>`;
-}
-
-/** Full-screen night landscape: dusk sky, moon, lit ridges, a moonlit lake and three pine rows. */
-export function forestSVG() {
-  const far = [[0, 520], [90, 470], [170, 498], [280, 405], [360, 462], [430, 430], [540, 494], [640, 446], [730, 392], [810, 448], [900, 420], [985, 352], [1065, 428], [1150, 392], [1245, 450], [1330, 404], [1420, 460], [1510, 418], [1600, 450]];
-  const mid = [[0, 560], [120, 520], [240, 552], [350, 506], [470, 548], [590, 512], [700, 556], [820, 524], [940, 560], [1060, 516], [1180, 552], [1300, 520], [1420, 556], [1520, 528], [1600, 548]];
-  const snow = far.filter(([, y], i) => i > 0 && i < far.length - 1 && y < 420).map(([x, y]) => `M${x} ${y}L${x + 15} ${y + 17}L${x + 7} ${y + 13}L${x + 1} ${y + 21}L${x - 6} ${y + 14}L${x - 13} ${y + 17}Z`).join('');
-  let ripples = '';
-  const r = rng(19);
-  for (let i = 0; i < 26; i++) {
-    const y = 608 + i * 2.1, w = 130 - i * 4 + r() * 26;
-    ripples += `<rect x="${(1440 - w / 2 + (r() - 0.5) * 24).toFixed(0)}" y="${y.toFixed(1)}" width="${w.toFixed(0)}" height="1.1" rx=".5" fill="#f6e7c1" opacity="${(0.36 - i * 0.012).toFixed(3)}"/>`;
-  }
-  return `<svg class="forest-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <defs>
-      <linearGradient id="bg-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#05061a"/><stop offset=".34" stop-color="#0f1136"/><stop offset=".55" stop-color="#1f1a4a"/><stop offset=".64" stop-color="#3a2352"/><stop offset=".7" stop-color="#5a2c52"/></linearGradient>
-      <radialGradient id="bg-moonhalo" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffefcf" stop-opacity=".22"/><stop offset=".4" stop-color="#ffe7c2" stop-opacity=".07"/><stop offset="1" stop-color="#ffe7c2" stop-opacity="0"/></radialGradient>
-      <radialGradient id="bg-moon" cx="40%" cy="38%" r="65%"><stop offset="0" stop-color="#fffaf0"/><stop offset="1" stop-color="#ead9b4"/></radialGradient>
-      <radialGradient id="bg-horizon" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ff8a4d" stop-opacity=".2"/><stop offset="1" stop-color="#ff8a4d" stop-opacity="0"/></radialGradient>
-      <radialGradient id="bg-milky" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#d9d2ff" stop-opacity=".09"/><stop offset="1" stop-color="#d9d2ff" stop-opacity="0"/></radialGradient>
-      <linearGradient id="bg-lake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2150"/><stop offset="1" stop-color="#151335"/></linearGradient>
-      <linearGradient id="bg-mist" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9a9e6" stop-opacity="0"/><stop offset=".5" stop-color="#b9a9e6" stop-opacity=".08"/><stop offset="1" stop-color="#b9a9e6" stop-opacity="0"/></linearGradient>
-    </defs>
-    <rect width="1600" height="900" fill="url(#bg-sky)"/>
-    <ellipse cx="760" cy="230" rx="900" ry="120" transform="rotate(-14 760 230)" fill="url(#bg-milky)"/>
-    <ellipse cx="760" cy="600" rx="980" ry="240" fill="url(#bg-horizon)"/>
-    <circle cx="1440" cy="128" r="240" fill="url(#bg-moonhalo)"/>
-    <circle cx="1440" cy="128" r="40" fill="url(#bg-moon)"/>
-    <g fill="#d8c69e" opacity=".45"><circle cx="1428" cy="119" r="6"/><circle cx="1453" cy="142" r="4.4"/><circle cx="1450" cy="112" r="2.8"/><circle cx="1431" cy="143" r="2.3"/></g>
-    <path d="${ridge(far)}" fill="#2b2656"/>
-    <path d="${facets(far)}" fill="#3a3470" opacity=".85"/>
-    <path d="${snow}" fill="#d9d1f2" opacity=".5"/>
-    <path d="${ridge(mid)}" fill="#1f1c47"/>
-    <path d="${facets(mid)}" fill="#2a2660" opacity=".7"/>
-    <rect y="596" width="1600" height="70" fill="url(#bg-lake)"/>
-    <g>${ripples}</g>
-    <rect y="596" width="1600" height="1.4" fill="#f6e7c1" opacity=".12"/>
-    <path d="${pineRow(46, 640, 95, 175, 3)}" fill="#18163d"/>
-    <rect y="560" width="1600" height="150" fill="url(#bg-mist)"/>
-    <path d="M0 760Q260 700 560 728T1100 716T1600 732L1600 900L0 900Z" fill="#121031"/>
-    <path d="${pineRow(30, 775, 210, 310, 11)}" fill="#110f2e"/>
-    <path d="M0 840Q400 790 800 820T1600 812L1600 900L0 900Z" fill="#0b0a21"/>
-    <path d="${pineRow(15, 950, 330, 460, 29, 30)}" fill="#08071a"/>
-  </svg>`;
-}
-
-// ---------------------------------------------------------------- brand
-/** The campsite badge: retro sunset, ridges and pines inside a stitched ring with arched lettering. */
-export function emblemSVG() {
-  const clip = nid('ec'), sky = nid('es'), sun = nid('eu'), mask = nid('ek'), top = nid('et'), bot = nid('eb');
-  const C = 150, cream = '#f1e4c8';
-  const arc = (r, sweep) => `M${C - r} ${C}A${r} ${r} 0 0 ${sweep} ${C + r} ${C}`;
-  const star = (x, y) => `<path d="M${x} ${y - 6}C${x + .7} ${y - 1.2} ${x + 1.2} ${y - .7} ${x + 6} ${y}C${x + 1.2} ${y + .7} ${x + .7} ${y + 1.2} ${x} ${y + 6}C${x - .7} ${y + 1.2} ${x - 1.2} ${y + .7} ${x - 6} ${y}C${x - 1.2} ${y - .7} ${x - .7} ${y - 1.2} ${x} ${y - 6}Z" fill="${cream}"/>`;
-  return `<svg class="emblem-svg" viewBox="0 0 300 300" aria-hidden="true">
-    <defs>
-      <clipPath id="${clip}"><circle cx="${C}" cy="${C}" r="103"/></clipPath>
-      <linearGradient id="${sky}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a1846"/><stop offset=".35" stop-color="#3b2763"/><stop offset=".62" stop-color="#9a3f66"/><stop offset=".8" stop-color="#e86a45"/><stop offset="1" stop-color="#ffb35a"/></linearGradient>
-      <linearGradient id="${sun}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff0b0"/><stop offset=".55" stop-color="#ffc355"/><stop offset="1" stop-color="#ff7e3a"/></linearGradient>
-      <mask id="${mask}"><rect width="300" height="300" fill="#fff"/><g fill="#000"><rect x="80" y="146" width="140" height="2.4"/><rect x="80" y="154" width="140" height="3.4"/><rect x="80" y="163" width="140" height="4.4"/></g></mask>
-      <path id="${top}" d="${arc(118, 1)}"/>
-      <path id="${bot}" d="${arc(131, 0)}"/>
-    </defs>
-    <circle cx="${C}" cy="${C}" r="147" fill="#15143a"/>
-    <circle cx="${C}" cy="${C}" r="147" fill="none" stroke="${cream}" stroke-width="3"/>
-    <circle cx="${C}" cy="${C}" r="140" fill="none" stroke="${cream}" stroke-opacity=".45" stroke-width="1.2" stroke-dasharray="3 5"/>
-    <text font-family="Fraunces, Georgia, serif" font-weight="700" font-size="22" letter-spacing="5" fill="${cream}" text-anchor="middle"><textPath href="#${top}" startOffset="50%">MIVIMOOSE PARTY</textPath></text>
-    <text font-family="Manrope, system-ui, sans-serif" font-weight="800" font-size="12.5" letter-spacing="4.2" fill="${cream}" fill-opacity=".85" text-anchor="middle"><textPath href="#${bot}" startOffset="50%">CAMPFIRE WORD GAME · EST. 2026</textPath></text>
-    ${star(C - 131, C)}${star(C + 131, C)}
-    <circle cx="${C}" cy="${C}" r="107" fill="${cream}"/>
-    <g clip-path="url(#${clip})">
-      <rect x="40" y="40" width="220" height="220" fill="url(#${sky})"/>
-      <g fill="#fff6e0" opacity=".8"><circle cx="96" cy="86" r="1.4"/><circle cx="128" cy="68" r="1"/><circle cx="196" cy="80" r="1.3"/><circle cx="214" cy="110" r=".9"/><circle cx="110" cy="112" r=".9"/><circle cx="170" cy="62" r="1.1"/></g>
-      <circle cx="${C}" cy="160" r="46" fill="url(#${sun})" mask="url(#${mask})"/>
-      <path d="M40 192L74 160L96 176L116 164L138 180L162 168L186 182L214 156L260 186V260H40Z" fill="#3a2a62"/>
-      <path d="M74 160L96 176L82 178ZM214 156L260 186L236 184Z" fill="#4a3878"/>
-      <path d="M40 214L80 192L118 206L160 188L204 206L260 196V260H40Z" fill="#251f4c"/>
-      <path d="${[56, 70, 84, 214, 228, 242, 254].map((x, i) => pinePath(x, 236, 44 + (i % 3) * 10, 14 + (i % 2) * 3)).join('')}" fill="#131232"/>
-      <rect x="40" y="226" width="220" height="40" fill="#131232"/>
-    </g>
-    <circle cx="${C}" cy="${C}" r="103" fill="none" stroke="#15143a" stroke-width="2"/>
-  </svg>`;
-}
-
-/** Small brand mark for the top bar and favicon: sunset disc with a moose silhouette. */
-export function markSVG() {
-  const clip = nid('kc'), sky = nid('ks');
-  return `<svg class="mark-svg" viewBox="0 0 40 40" aria-hidden="true">
-    <defs><clipPath id="${clip}"><circle cx="20" cy="20" r="16"/></clipPath>
-      <linearGradient id="${sky}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2763"/><stop offset=".5" stop-color="#c24d5a"/><stop offset=".8" stop-color="#ff8a3d"/><stop offset="1" stop-color="#ffc35a"/></linearGradient></defs>
-    <circle cx="20" cy="20" r="19" fill="#15143a" stroke="#f1e4c8" stroke-width="1.6"/>
-    <g clip-path="url(#${clip})"><rect x="4" y="4" width="32" height="32" fill="url(#${sky})"/>
-      <path transform="translate(20 23) scale(1.32) translate(-20 -23)" d="M17.6 21.2h4.8l.6 5c.3 2.3-1.2 5.2-3 5.2s-3.3-2.9-3-5.2Z M17.6 21.2C15 21.1 12.7 19.4 12.1 16.6c.9.5 1.5.6 2.2.3-.4-1-.4-1.9-.1-2.8.8.9 1.5 1.3 2.4 1.5.1-.8.4-1.5.9-2.2.6 1.8 1 4.6.1 7.8Z M22.4 21.2c2.6-.1 4.9-1.8 5.5-4.6-.9.5-1.5.6-2.2.3.4-1 .4-1.9.1-2.8-.8.9-1.5 1.3-2.4 1.5-.1-.8-.4-1.5-.9-2.2-.6 1.8-1 4.6-.1 7.8Z" fill="#15143a"/>
-      <rect x="4" y="33" width="32" height="4" fill="#15143a"/></g>
-  </svg>`;
-}
-
-// ---------------------------------------------------------------- textures
-/** Contour lines (marching squares over a smooth field), for the "trail map" texture. */
-function topoSVG(W = 640, H = 420) {
-  const N = 4, cs = 8, cols = Math.ceil(W / cs) + 1, rows = Math.ceil(H / cs) + 1;
-  const r = rng(41);
-  const waves = Array.from({ length: 6 }, () => [r() * 2 * Math.PI / W * 2.2, r() * 2 * Math.PI / H * 2.2, r() * 6.28, r() * 6.28, 0.4 + r()]);
-  const field = (x, y) => waves.reduce((s, [fx, fy, px, py, a]) => s + a * Math.sin(x * fx + px) * Math.cos(y * fy + py), 0);
-  const v = [];
-  let lo = Infinity, hi = -Infinity;
-  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) { const z = field(i * cs, j * cs); v.push(z); lo = Math.min(lo, z); hi = Math.max(hi, z); }
-  const at = (i, j) => v[j * cols + i];
-  let d = '';
-  const levels = 13;
-  for (let k = 1; k < levels; k++) {
-    const t = lo + ((hi - lo) * k) / levels;
-    for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
-      const a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), e = at(i, j + 1);
-      const idx = (a > t ? 8 : 0) | (b > t ? 4 : 0) | (c > t ? 2 : 0) | (e > t ? 1 : 0);
-      if (idx === 0 || idx === 15) continue;
-      const x = i * cs, y = j * cs;
-      const lerp = (p, q) => (t - p) / (q - p);
-      const T = [x + cs * lerp(a, b), y], Rr = [x + cs, y + cs * lerp(b, c)], Bm = [x + cs * lerp(e, c), y + cs], Lf = [x, y + cs * lerp(a, e)];
-      const seg = { 1: [Lf, Bm], 2: [Bm, Rr], 3: [Lf, Rr], 4: [T, Rr], 5: [Lf, T, Bm, Rr], 6: [T, Bm], 7: [Lf, T], 8: [Lf, T], 9: [T, Bm], 10: [T, Rr, Lf, Bm], 11: [T, Rr], 12: [Lf, Rr], 13: [Bm, Rr], 14: [Lf, Bm] }[idx];
-      for (let s = 0; s < seg.length; s += 2) d += `M${seg[s][0].toFixed(1)} ${seg[s][1].toFixed(1)}L${seg[s + 1][0].toFixed(1)} ${seg[s + 1][1].toFixed(1)}`;
-    }
-  }
-  void N;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><path d="${d}" fill="none" stroke="#e9e2ff" stroke-opacity=".075" stroke-width="1" stroke-linecap="round"/></svg>`;
-}
-const GRAIN = `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".85" numOctaves="2" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .42 -.21"/></filter><rect width="100%" height="100%" filter="url(#n)"/></svg>`;
-
-/** Publish the generated textures as CSS custom properties (blob URLs keep the CSS small). */
-export function installTextures(root = document.documentElement) {
-  const url = (svg) => URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
-  root.style.setProperty('--topo', `url("${url(topoSVG())}")`);
-  root.style.setProperty('--grain', `url("${url(GRAIN)}")`);
 }
 
 export const MASCOT_IDS = Object.keys(ANIMALS);

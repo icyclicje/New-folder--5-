@@ -18,11 +18,11 @@ export function toast(msg, kind = '') {
 }
 
 let modalStack = [];
-/** Open a parchment modal. Returns { el, body, close }. */
+/** Open a paper notice under a wooden header board. Returns { el, body, close }. */
 export function modal({ title, html = '', wide = false, onClose } = {}) {
   const back = document.createElement('div');
   back.className = 'modal-backdrop';
-  back.innerHTML = `<div class="modal panel ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+  back.innerHTML = `<div class="modal paper ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="modal-head"><h2>${esc(title)}</h2><button class="modal-close" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
     <div class="modal-body">${html}</div></div>`;
   $('#modal-root').appendChild(back);
@@ -42,12 +42,22 @@ document.addEventListener('keydown', (e) => {
 });
 export const closeAllModals = () => [...modalStack].forEach((m) => m.close());
 
+// banners that are drawn in CSS instead of being one flat colour, with the colour their neckerchief gets
+const SPECIAL = { aurora: '#2fbf9a', starry: '#33508f', gold: '#e5a91c', token: '#ffcf45' };
+export const isSpecialBanner = (color) => !!SPECIAL[color];
+
+/** The flat colour that stands for a camper's banner: their neckerchief, their name on the radio. */
+export function bannerColor(bannerId, catalog) {
+  const b = catalog?.cosmetics?.banner?.find((x) => x.id === bannerId);
+  return b ? SPECIAL[b.color] || b.color : '#c8402f';
+}
+
 export function tierVar(tier) { return `var(--t-${tier || 'kindling'})`; }
 
 export function bannerStyle(bannerId, catalog) {
   const b = catalog?.cosmetics?.banner?.find((x) => x.id === bannerId);
   if (!b) return { cls: '', style: '' };
-  if (['aurora', 'starry', 'gold'].includes(b.color)) return { cls: 'banner-' + b.color, style: '' };
+  if (SPECIAL[b.color]) return { cls: 'banner-' + b.color, style: '' };
   return { cls: isLight(b.color) ? 'banner-light' : '', style: `--banner:${b.color}` };
 }
 

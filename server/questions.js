@@ -194,7 +194,7 @@ class QuestionService {
    * known prompt (instant) → AI streaming generation → association board.
    * Returns a job { category, ready, done, abort, how }.
    */
-  quickCategory(rawPrompt, { onProgress, allowKnown = true } = {}) {
+  quickCategory(rawPrompt, { onProgress, allowKnown = true, speculative = false } = {}) {
     const prompt = polishPrompt(cleanText(rawPrompt, 120));
     if (!prompt) {
       const fail = Promise.reject(new Error('Empty category'));
@@ -208,7 +208,7 @@ class QuestionService {
         if (c) {
           // instant — and if the curated list is small, keep scouting Wikidata for more real answers during play
           let done = Promise.resolve(c);
-          if (c.size < 400 && !c.wd) {
+          if (c.size < 400 && !c.wd && !this.ai.enabled) { // (with Claude on, the live referee covers what the list lacks)
             c.respectTiers = true;
             c.complete = false;
             const ext = wikidata.generate(prompt, { into: c, onProgress });
@@ -222,10 +222,11 @@ class QuestionService {
     if (cached) return { category: cached, ready: Promise.resolve(cached), done: Promise.resolve(cached), abort() {}, how: 'cache' };
     if (this.ai.enabled) {
       // Claude + Wikidata + Wikipedia (+ web search for live/niche questions), merged live
-      const ai = this.ai.generate(prompt, { onProgress });
+      const ai = this.ai.generate(prompt, { onProgress, speculative });
       let h = null;
       const rescue = (err) => {
-        if (/declined|hateful|sexual|family|offensive|inappropriate/i.test(err?.message || '')) throw err;
+        if (err?.declined || speculative) throw err;
+        this.log.warn?.(`[ai] falling back to the free sources for "${prompt}": ${err?.message}`);
         h = this._hunt(prompt, { onProgress, allowKnown });
         return h.ready;
       };
@@ -245,6 +246,13 @@ class QuestionService {
     return this._hunt(prompt, { onProgress, allowKnown });
   }
 
+  /** Get a head start on a category that will probably be needed. Never throws, never repeats work already running. */
+  prewarm(rawPrompt, { speculative = false } = {}) {
+    const prompt = polishPrompt(cleanText(rawPrompt, 120));
+    if (!prompt || !this.ai.enabled || this.ai.getCached(prompt) || findSamePrompt(prompt, this.allSummaries())) return;
+    this.ai.generate(prompt, { speculative }).ready.catch(() => {});
+  }
+
   _hunt(prompt, { onProgress, allowKnown = true } = {}) {
     const linked = /linked to "(.+)"/i.exec(prompt);
     const phrase = linked ? linked[1] : prompt
@@ -260,8 +268,9 @@ class QuestionService {
       if (c) c.huntHow = 'known';
       return c || null;
     };
+    // word associations only for questions no list could answer; anything else gets the closest real trail
     const assoc = async () => { const c = await associationBoard(phrase); c.huntHow = 'assoc'; return c; };
-    const job = hunt.huntCategory(prompt, { onProgress, beforeApprox: knownCover, fallbacks: [assoc, () => this.closestKnown(prompt)] });
+    const job = hunt.huntCategory(prompt, { onProgress, beforeApprox: knownCover, fallbacks: hunt.openEnded(prompt) ? [() => this.closestKnown(prompt), assoc] : [() => this.closestKnown(prompt)] });
     // remember verified finds for instant reuse — never a best guess or a word-association board
     job.done = job.done.then((c) => { if (c === job.category && (c.wd || c._wp?.items.size)) this.ai.remember(c); return c; });
     job.ready.catch(() => {}); // callers that only speculate never await this
@@ -276,7 +285,13 @@ class QuestionService {
   closestKnown(prompt) {
     const want = promptTokens(prompt);
     if (!want.length) return null;
-    const hit = rankPrompts(prompt, this.allSummaries()).find((x) => x.total >= 30 && promptTokens(x.prompt).some((w) => want.includes(w)));
+    // it has to be about the same kind of thing: the head noun ("topping" in "pizza topping"), or most of the words
+    const head = want[want.length - 1];
+    const hit = rankPrompts(prompt, this.allSummaries()).find((x) => {
+      if (x.total < 15) return false;
+      const t = promptTokens(x.prompt), shared = want.filter((w) => t.includes(w)).length;
+      return shared >= 1 && (t[t.length - 1] === head || shared >= Math.max(1, want.length * 0.6));
+    });
     const c = hit && this.getById(hit.id);
     if (c) c.huntHow = 'closest';
     return c || null;
@@ -284,13 +299,14 @@ class QuestionService {
 
   /** Can unlisted answers in this category be checked live? */
   canJudge(category) {
-    return !!category?.wd || !!category?.hunt || (this.ai.enabled && !!category?.generated);
+    return !!category && (this.ai.enabled || !!category.wd || !!category.hunt);
   }
 
   /**
-   * Ranger check for an unlisted answer. Wikidata (free, ~0.5s) and Claude race;
-   * the first "valid" wins. Results are cached per category, so a check started
-   * while the player was still typing makes Enter instant.
+   * Ranger check for an unlisted answer, on any kind of trail. Claude, Wikidata and Wikipedia are asked at once and
+   * the first "yes" wins; "no" needs everyone to have answered. Rulings are cached per category, so a check started
+   * while the player was still typing makes Enter instant. If nobody could be reached the verdict says so
+   * ({ valid: false, unsure: true }) and isn't remembered: a dropped line is not a wrong answer.
    */
   judge(category, text) {
     const key = answerKeyOf(text);
@@ -299,15 +315,16 @@ class QuestionService {
     const tasks = [];
     if (category.wd) tasks.push(wikidata.judge(category.wd, text).then((v) => (v.valid ? { ...v, by: 'wikidata' } : Promise.reject(new Error('no')))));
     if (category.hunt) tasks.push(hunt.judge(category, text).then((v) => (v.valid ? { ...v, by: 'wikipedia' } : Promise.reject(new Error('no')))));
-    if (this.ai.enabled && category.generated) {
+    let why = '', heard = !this.ai.enabled; // did the best-informed referee actually answer?
+    if (this.ai.enabled) {
       // live/niche trails (a channel's videos, this year's releases): Claude checks the web if its memory says no
       const web = category.web || hunt.needsWeb(category.prompt);
-      tasks.push(this.ai.judge(category.prompt, text)
-        .then((v) => (v.valid || !web ? v : this.ai.webJudge(category.prompt, text)))
-        .then((v) => (v.valid ? { ...v, by: 'ai' } : Promise.reject(new Error('no')))));
+      tasks.push(this.ai.judge(category, text)
+        .then((v) => (v.valid || !web ? v : this.ai.webJudge(category, text)))
+        .then((v) => { heard = true; if (v.valid) return { ...v, by: v.by || 'ai' }; why = v.why || ''; throw new Error('no'); }));
     }
-    const p = tasks.length ? Promise.any(tasks).catch(() => ({ valid: false })) : Promise.resolve({ valid: false });
-    p.then((v) => { p.settled = v; });
+    const p = tasks.length ? Promise.any(tasks).catch(() => (heard ? { valid: false, why } : { valid: false, unsure: true })) : Promise.resolve({ valid: false });
+    p.then((v) => { p.settled = v; if (v.unsure) cache.delete(key); });
     cache.set(key, p);
     if (cache.size > 400) cache.delete(cache.keys().next().value);
     return p;
@@ -340,7 +357,7 @@ class QuestionService {
     if (!topic) throw new Error('Give the ranger a topic first.');
 
     if (this.ai.enabled) {
-      const prompts = await this._planPrompts(topic, count, signal);
+      const prompts = await this.ai.planPrompts(topic, count, signal);
       onPlan?.(prompts);
       const queue = prompts.slice();
       const results = [];
@@ -392,32 +409,6 @@ class QuestionService {
     }
     if (!results.length) throw new Error(`No trails found for "${topic}". Add an ANTHROPIC_API_KEY to generate brand-new categories.`);
     return results;
-  }
-
-  async _planPrompts(topic, count, signal) {
-    const msg = await this.ai.client.beta.messages.create(this.ai._params({
-      max_tokens: 3000,
-      output_config: {
-        effort: 'low',
-        format: {
-          type: 'json_schema',
-          schema: {
-            type: 'object',
-            properties: { prompts: { type: 'array', items: { type: 'string' } } },
-            required: ['prompts'],
-            additionalProperties: false,
-          },
-        },
-      },
-      messages: [{
-        role: 'user',
-        content: `Create ${count} distinct category prompts about the topic "${topic}" for a party game where players take turns naming one valid answer each. Every prompt must start with "Name", have at least 30 verifiably correct answers ranging from obvious to obscure, and come at the topic from a different angle (people, places, things, events, works, terms...). Family-friendly.`,
-      }],
-    }), { signal: signal || AbortSignal.timeout(20000) });
-    const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-    const prompts = (JSON.parse(text).prompts || []).map(polishPrompt).filter(Boolean);
-    if (!prompts.length) throw new Error('The ranger could not plan that topic.');
-    return [...new Set(prompts)].slice(0, count);
   }
 
   /** Resolve a client-supplied custom pack into playable defs. */

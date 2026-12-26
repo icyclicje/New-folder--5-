@@ -5,6 +5,8 @@
  *   npm run check
  * Drives real Socket.IO clients through full games, both gimmick modes,
  * quick-play matchmaking, chat/typing relay and the generators.
+ * QUICK=1 runs only the rules and sturdiness checks. Against a server started with
+ * MIVI_TOKEN_ODDS=1 it also plays a Moose Token game.
  */
 const { io } = require('socket.io-client');
 
@@ -73,13 +75,107 @@ function autoPlay(c, { stopAfter = Infinity, wrongFirst = false } = {}) {
   return () => answered;
 }
 
+/** Rules that need no server: points, bonuses, awards and the Moose Token's odds. */
+function paperChecks() {
+  console.log('📏 Points and token, on paper');
+  const { scoreAnswer, awards } = require('../server/scoring');
+  const token = require('../server/token');
+  const plain = scoreAnswer({ tier: 'trailhead', elapsedMs: 7000, remainingMs: 5000 });
+  ok(plain.total === 30 && !plain.bonuses.length, 'an unhurried Trailhead answer is worth 30');
+  const quick = scoreAnswer({ tier: 'deepwoods', elapsedMs: 1200, remainingMs: 9000, streak: 4 });
+  ok(quick.total === 90 + 10 + 10, `a quick Deep Woods answer on a 4-streak is worth ${quick.total}`);
+  ok(scoreAnswer({ tier: 'golden', streak: 50 }).bonuses[0].pts === 25, 'the streak bonus stops at +25');
+  ok(scoreAnswer({ tier: 'kindling', fresh: true }).total === 10, 'an unmapped but common answer earns no Fresh tracks');
+  const pack = { tier: 'deepwoods', seen: { kindling: 0, trailhead: 2, backcountry: 1, deepwoods: 1 } };
+  ok(!scoreAnswer(pack).pack && scoreAnswer({ ...pack, minRank: 1 }).pack && !scoreAnswer({ ...pack, minRank: 1, packDone: true }).pack, 'Full pack counts only the tiers the mode allows, once');
+  const gold = scoreAnswer({ tier: 'golden', natural: 'kindling' });
+  ok(gold.total === 150 && gold.meter === 10, 'a token game pays gold but roasts the marshmallow at the normal pace');
+  const prizes = awards([
+    { id: 'a', name: 'A', tiers: { deepwoods: 2, golden: 0 }, bestStreak: 3, fastestMs: 900, answers: 3, fresh: 0 },
+    { id: 'b', name: 'B', tiers: { deepwoods: 1, golden: 0 }, bestStreak: 3, fastestMs: null, answers: 0, fresh: 0 }]);
+  ok(prizes.length === 2 && prizes.every((p) => p.pid === 'a'), 'awards go to a clear leader, and ties give none');
+  const keep = process.env.MIVI_TOKEN_ODDS;
+  delete process.env.MIVI_TOKEN_ODDS;
+  ok(token.odds() === 100000, 'the Moose Token is a 1 in 100,000 draw');
+  process.env.MIVI_TOKEN_ODDS = '4';
+  let hits = 0;
+  for (let i = 0; i < 40000; i++) hits += token.draw();
+  ok(Math.abs(hits - 10000) < 500, `the draw is fair (${hits} hits in 40,000 at 1 in 4)`);
+  if (keep === undefined) delete process.env.MIVI_TOKEN_ODDS; else process.env.MIVI_TOKEN_ODDS = keep;
+  console.log('');
+}
+
+/** Things a browser shouldn't be able to break. */
+async function sturdyChecks(tokenOdds) {
+  console.log('\n🪵 Sturdiness');
+  const S = client('Spruce'), T = client('Tamarack');
+  const hi = await S.hello(); await T.hello();
+  for (const ev of ['room:settings', 'typing', 'submit', 'chat', 'leader:pick', 'room:kick', 'room:rename', 'room:pack', 'gen:category', 'suggest']) S.s.emit(ev, null);
+  const made = await S.emit('room:create', { settings: { mode: 'constructor', gimmick: 'toString', source: '__proto__', lives: 3, fuseSec: 5 } });
+  await sleep(200);
+  ok(made.ok && S.state?.settings?.mode === 'classic' && S.state.settings.gimmick === 'none', 'null messages and made-up rule names are ignored');
+  await T.emit('room:join', { code: made.code });
+  // the same camper reconnects on a new socket before the old one is gone
+  const S2 = client('Spruce');
+  const again = await S2.emit('hello', { name: 'Spruce', token: hi.token });
+  S2.id = again.profile.id;
+  const elsewhere = new Promise((res) => S.s.once('elsewhere', () => res(true)));
+  await S2.emit('room:join', { code: made.code });
+  ok(S2.id === S.id && await Promise.race([elsewhere, sleep(1500)]), 'a second tab takes over the seat and the first one is told');
+  S.s.close();
+  await sleep(500);
+  ok(T.state?.players.find((p) => p.id === S.id)?.connected === true, 'the old tab closing does not disconnect the camper');
+  // ending during the intro: nothing may start afterwards
+  await S2.emit('room:start', {});
+  await S2.emit('room:end', {});
+  await S2.waitEv('gameover', 3000).catch(() => null);
+  await sleep(tokenOdds === 1 ? 7500 : 4000);
+  ok(!T.events.some((e) => e.type === 'turn' || e.type === 'category') && T.state?.game?.stage === 'over', 'a game ended during the intro stays ended');
+  S2.s.close(); T.s.close();
+}
+
+/** Only when the server runs with MIVI_TOKEN_ODDS=1: every game finds the token. */
+async function tokenChecks() {
+  console.log('\n✨ Moose Token');
+  const M = client('Myrtle'), N = client('Nutmeg');
+  await M.hello(); await N.hello();
+  const room = await M.emit('room:create', { settings: { mode: 'classic', lives: 1, fuseSec: 8 } });
+  await N.emit('room:join', { code: room.code });
+  await M.emit('room:pack', { pack: { name: 'Colours', categories: [{ prompt: 'Name a colour', golden: { answer: 'Vermilion' }, tiers: { kindling: ['Red', 'Blue', 'Green'], trailhead: ['Teal', 'Pink'], backcountry: ['Maroon'], deepwoods: ['Puce'] } }] } });
+  const left = ['Red', 'Blue', 'Green'];
+  // the first camper guesses wrong once, then right; after three answers both let the fuse burn
+  for (const c of [M, N]) {
+    const prev = c.onEv;
+    c.onEv = (ev) => {
+      prev?.(ev);
+      if (ev.type === 'turn' && ev.pid === c.id && left.length) c.s.emit('submit', { text: left.length === 3 ? 'Tuesday' : left.shift() });
+      if (ev.type === 'reject' && ev.pid === c.id && ev.text === 'Tuesday') setTimeout(() => c.s.emit('submit', { text: left.shift() }), 300);
+    };
+  }
+  await M.emit('room:start', {});
+  const st = await N.waitEv('gamestart', 5000).catch(() => null);
+  await sleep(200);
+  ok(st?.token?.name && N.state?.game?.token?.pid === st.token.pid, `everyone hears who found it (${st?.token?.name})`);
+  const acc = await N.waitEv('accept', 15000).catch(() => null);
+  ok(acc?.tier === 'golden' && acc.base === 150, 'a common right answer is a Golden Antler');
+  ok(N.events.some((e) => e.type === 'reject' && e.text === 'Tuesday'), 'a wrong answer is still wrong');
+  const over = await N.waitEv('gameover', 60000).catch(() => null);
+  ok(over?.token && over.results.every((r) => r.unlocks.some((u) => u.id === 'mooseking')), 'everyone in the game keeps the token crown');
+  M.s.close(); N.s.close();
+}
+
 async function main() {
-  console.log(`🦌 Mivimoose self-test against ${BASE}\n`);
+  console.log(`🦌 New Folder 5 self-test against ${BASE}\n`);
+  paperChecks();
+
   const status = await fetch(`${BASE}/api/status`).then((r) => r.json());
   ok(status.krillion.prompts > 0, `Krillion bank loaded: ${status.krillion.prompts} prompts / ${status.krillion.days} days`);
   ok(status.campfire >= 30, `Campfire Classics loaded: ${status.campfire} categories`);
   const cat = await fetch(`${BASE}/api/catalog`).then((r) => r.json());
   ok(cat.tiers.length === 5 && Object.keys(cat.modes).length >= 6, '5 tiers + 6 modes in catalog');
+  if (cat.tokenOdds === 1) await tokenChecks();
+  await sturdyChecks(cat.tokenOdds);
+  if (process.env.QUICK) return finish();
 
   // ---------------------------------------------------------- game 1: classic + bot
   console.log('\n🔥 Game 1 — classic, 2 humans + 1 critter bot');
@@ -351,7 +447,7 @@ async function main() {
     const tw = Date.now();
     const g1 = await W.emit('gen:category', { prompt: 'Name a dinosaur', reqId: 'w' });
     const n1 = g1.ok ? Object.values(g1.def.tiers).flat().length + (g1.def.golden ? 1 : 0) : 0;
-    ok(g1.ok && n1 > 300 && g1.def.golden, g1.ok ? `“Name a dinosaur” → ${n1} answers via ${g1.how} in ${Date.now() - tw}ms (🦌 nichest: ${g1.def.golden?.answer})` : 'dinosaur generation: ' + g1.error);
+    ok(g1.ok && n1 > 300 && g1.def.golden, g1.ok ? `“Name a dinosaur” → ${n1} answers via ${g1.how} in ${Date.now() - tw}ms (🦌 golden: ${g1.def.golden?.answer})` : 'dinosaur generation: ' + g1.error);
     if (g1.ok) ok(g1.def.tiers.trailhead.length + g1.def.tiers.backcountry.length > 500, `middle tiers: ${g1.def.tiers.trailhead.length} Trailhead + ${g1.def.tiers.backcountry.length} Backcountry`);
     W.s.close();
   }
@@ -373,6 +469,10 @@ async function main() {
   ok(setPack.ok && setPack.count === 4, 'custom field guide applied to room');
   G.s.close();
 
+  finish();
+}
+
+function finish() {
   console.log(failures ? `\n❌ ${failures} check(s) failed` : '\n✅ All trails clear!');
   process.exit(failures ? 1 : 0);
 }

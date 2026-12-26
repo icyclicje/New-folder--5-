@@ -1,4 +1,4 @@
-// Mivimoose Party — every sound is synthesized live with Web Audio:
+// New Folder 5: every sound is synthesized live with Web Audio:
 // twig snaps, woodpecker knocks, cricket ticks, bird chirps, banjo plucks,
 // owl hoots, elk bugles, wolf howls, crackling fire and a moose that goes POOF.
 
@@ -130,7 +130,7 @@ export const sfx = {
   heartbeat() { tone({ f: 70, f2: 45, d: 0.12, peak: 0.5 }); tone({ t: 0.16, f: 65, f2: 42, d: 0.1, peak: 0.35 }); },
   // fire crackle
   crackle(n = 3, peak = 0.12) { for (let i = 0; i < n; i++) noise({ t: Math.random() * 0.25, f: 1800 + Math.random() * 3000, q: 4, d: 0.015, peak: peak * (0.5 + Math.random()) }); },
-  // accepted answers — nicher tiers get fancier
+  // accepted answers — rarer tiers get fancier
   accept(tier = 'kindling') {
     if (tier === 'golden') return this.golden();
     this.crackle(4, 0.1);
@@ -152,6 +152,19 @@ export const sfx = {
     [76, 79, 83, 88, 91].forEach((n, i) => tone({ t: 0.25 + i * 0.08, f: NOTE(n), d: 0.5, peak: 0.12, type: 'triangle' }));
     [55, 59, 62, 67].forEach((n, i) => pluck(NOTE(n), 0.3 + i * 0.05, 0.3, 0.8));
   },
+  // the Moose Token: a falling coin, a big bugle, bells and a strummed fanfare
+  token() {
+    for (let i = 0; i < 9; i++) tone({ t: i * 0.075, f: NOTE(96 - i), d: 0.05, peak: 0.07, type: 'triangle' });
+    noise({ t: 0.78, f: 900, q: 1.2, d: 0.2, peak: 0.5 }); tone({ t: 0.78, f: 110, f2: 55, d: 0.35, peak: 0.55 });
+    [84, 88, 91, 96, 100, 103].forEach((n, i) => tone({ t: 0.86 + i * 0.09, f: NOTE(n), d: 0.9, peak: 0.1, type: 'triangle' }));
+    [0, 0.11].forEach((d, i) => tone({ t: 1.35 + d, type: 'sawtooth', f: 300 + i * 80, f2: 1350 + i * 160, a: 0.25, d: 0.8, peak: 0.13, filter: { type: 'bandpass', f: 1250 }, q: 3, vib: 25, vibRate: 7 }));
+    const chord = (notes, t) => notes.forEach((n, i) => pluck(NOTE(n), t + i * 0.028, 0.3, 0.75));
+    chord([55, 62, 67, 71, 74, 79], 2.4); chord([60, 64, 67, 72, 76], 2.85); chord([62, 69, 74, 78, 81], 3.3); chord([55, 62, 67, 71, 79, 83], 3.8);
+  },
+  // a short, friendly moose grunt
+  grunt() { tone({ type: 'sawtooth', f: 125, f2: 92, a: 0.03, d: 0.22, peak: 0.16, filter: { type: 'lowpass', f: 620 }, q: 6, vib: 4, vibRate: 11 }); tone({ t: 0.27, type: 'sawtooth', f: 140, f2: 84, a: 0.04, d: 0.4, peak: 0.17, filter: { type: 'lowpass', f: 560 }, q: 6, vib: 5, vibRate: 9 }); },
+  // hooves on packed dirt, while the moose runs to the next stump
+  hooves() { [0, 0.09, 0.2, 0.29, 0.4].forEach((t, i) => { noise({ t, type: 'lowpass', f: 420, d: 0.05, peak: 0.16, q: 1.5 }); tone({ t, f: i % 2 ? 105 : 88, f2: 60, d: 0.05, peak: 0.1 }); }); },
   // wooden "tok" + froggy croak
   reject(reason) {
     noise({ f: 700, q: 4, d: 0.06, peak: 0.35 });

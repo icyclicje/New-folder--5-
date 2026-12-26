@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Mivimoose Party — server entry.
+ * New Folder 5 — server entry.
  * Express serves the client; Socket.IO runs rooms, chat and the game engine.
  * Railway: just deploy — it runs `npm start` and injects PORT.
  */
@@ -29,7 +29,10 @@ const { AIGen, MODEL } = require('./ai');
 const { QuestionService } = require('./questions');
 const { Room } = require('./room');
 const { LEVELS } = require('./bots');
+const { BONUS } = require('./scoring');
 const { roomCode, cleanText } = require('./util');
+const wikimedia = require('./wikimedia');
+const token = require('./token');
 
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(__dirname, '..', 'data'));
@@ -63,14 +66,14 @@ app.get('/api/status', (_req, res) => {
   res.json({
     krillion: krillion.status,
     campfire: questions.campfire.size,
-    ai: { enabled: ai.enabled, model: ai.enabled ? MODEL : null, cached: ai.cache.size },
+    ai: { enabled: ai.enabled, ...ai.status(), cached: ai.cache.size },
     rooms: rooms.size,
     online: io.engine.clientsCount,
   });
 });
 
 app.get('/api/catalog', (_req, res) => {
-  res.json({ tiers: TIERS, modes: MODES, gimmicks: GIMMICKS, sources: SOURCES, defaults: DEFAULT_SETTINGS, ranges: SETTING_RANGES, limits: LIMITS, ranks: RANKS, cosmetics: CATALOG, botLevels: Object.fromEntries(Object.entries(LEVELS).map(([k, v]) => [k, v.name])) });
+  res.json({ tiers: TIERS, modes: MODES, gimmicks: GIMMICKS, sources: SOURCES, defaults: DEFAULT_SETTINGS, ranges: SETTING_RANGES, limits: LIMITS, ranks: RANKS, cosmetics: CATALOG, bonuses: BONUS, tokenOdds: token.odds(), botLevels: Object.fromEntries(Object.entries(LEVELS).map(([k, v]) => [k, v.name])) });
 });
 
 app.get('/api/leaderboard', (_req, res) => res.json(profiles.leaderboard(30)));
@@ -113,8 +116,9 @@ app.get(/^\/(?:r|join)\/([A-Za-z]{4})$/, (_req, res) => res.sendFile(path.join(_
 
 // ---------------- rooms ----------------
 function newCode() {
-  for (let i = 0; i < 200; i++) { const c = roomCode(4); if (!rooms.has(c)) return c; }
-  return roomCode(5);
+  let c;
+  do c = roomCode(4); while (rooms.has(c)); // (links and the join box take exactly four letters)
+  return c;
 }
 
 function createRoom(opts) {
@@ -146,11 +150,16 @@ setInterval(() => {
 }, 15000).unref();
 
 // ---------------- sockets ----------------
+const GEN_WINDOW_MS = 10 * 60 * 1000;
 const genBudget = new Map(); // profileId -> timestamps of generation requests
+setInterval(() => {
+  const now = Date.now();
+  for (const [pid, times] of genBudget) if (!times.some((t) => now - t < GEN_WINDOW_MS)) genBudget.delete(pid);
+}, GEN_WINDOW_MS).unref();
 
 function allowGen(pid, weight = 1) {
   const now = Date.now();
-  const arr = (genBudget.get(pid) || []).filter((t) => now - t < 10 * 60 * 1000);
+  const arr = (genBudget.get(pid) || []).filter((t) => now - t < GEN_WINDOW_MS);
   if (arr.length + weight > 40) return false;
   for (let i = 0; i < weight; i++) arr.push(now);
   genBudget.set(pid, arr);
@@ -160,7 +169,16 @@ function allowGen(pid, weight = 1) {
 io.on('connection', (socket) => {
   let profile = null;
   const room = () => (socket.data.roomCode ? rooms.get(socket.data.roomCode) : null);
-  const ackSafe = (ack) => (typeof ack === 'function' ? ack : () => {});
+  // every message goes through here: whatever a browser sends, handlers get an object, a callable ack and a safety net
+  const on = (event, handler) => socket.on(event, (...args) => {
+    const ack = typeof args[args.length - 1] === 'function' ? args.pop() : () => {};
+    const data = args[0] && typeof args[0] === 'object' ? args[0] : {};
+    try { handler(data, ack); }
+    catch (err) {
+      log.warn(`[socket] ${event}:`, err);
+      ack({ ok: false, error: 'Something snapped in the woods. Try that again.' });
+    }
+  });
 
   function leaveCurrent() {
     const r = room();
@@ -182,15 +200,15 @@ io.on('connection', (socket) => {
     ack({ ok: true, code: r.code });
   }
 
-  socket.on('hello', (data = {}, ack) => {
-    ack = ackSafe(ack);
-    profile = profiles.getOrCreate(String(data.token || ''), data.name);
+  on('hello', (data, ack) => {
+    const next = profiles.getOrCreate(String(data.token || ''), data.name);
+    if (profile && profile !== next) leaveCurrent();
+    profile = next;
     socket.data.pid = profile.id;
     ack({ ok: true, token: profile.token, profile: profiles.publicView(profile) });
   });
 
-  socket.on('profile:update', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('profile:update', (data, ack) => {
     if (!profile) return ack({ ok: false });
     profiles.update(profile.token, { name: data.name, equipped: data.equipped });
     const r = room();
@@ -201,24 +219,21 @@ io.on('connection', (socket) => {
     ack({ ok: true, profile: profiles.publicView(profile) });
   });
 
-  socket.on('room:create', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('room:create', (data, ack) => {
     if (!profile) return ack({ ok: false, error: 'Say hello first.' });
     const r = createRoom({ settings: data.settings || {}, name: data.name || `${profile.name}'s Campsite` });
     joinRoom(r, ack);
     if (data.pack) r.setCustomPack(profile.id, data.pack);
   });
 
-  socket.on('room:join', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('room:join', (data, ack) => {
     const code = String(data.code || '').toUpperCase().replace(/[^A-Z]/g, '');
     const r = rooms.get(code);
     if (!r || r.destroyed) return ack({ ok: false, error: `No campsite with code ${code || '????'} — check the trail marker.` });
     joinRoom(r, ack);
   });
 
-  socket.on('room:quick', (_data, ack) => {
-    ack = ackSafe(ack);
+  on('room:quick', (_data, ack) => {
     if (!profile) return ack({ ok: false, error: 'Say hello first.' });
     const cur = room();
     if (cur?.quick && !cur.duelQuick && cur.phase === 'lobby') return ack({ ok: true, code: cur.code });
@@ -226,45 +241,41 @@ io.on('connection', (socket) => {
   });
 
   // ⚔️ Quick 1v1 Duel: matchmake into a 2-camper, one-question-bank duel
-  socket.on('room:quickduel', (_data, ack) => {
-    ack = ackSafe(ack);
+  on('room:quickduel', (_data, ack) => {
     if (!profile) return ack({ ok: false, error: 'Say hello first.' });
     const cur = room();
     if (cur?.duelQuick && cur.phase === 'lobby') return ack({ ok: true, code: cur.code });
     joinRoom(findQuickRoom(true), ack);
   });
 
-  socket.on('room:leave', (_d, ack) => { leaveCurrent(); ackSafe(ack)({ ok: true }); });
+  on('room:leave', (_d, ack) => { leaveCurrent(); ack({ ok: true }); });
 
-  socket.on('room:settings', (data = {}) => { const r = room(); if (r && profile) r.updateSettings(profile.id, data.settings || {}); });
+  on('room:settings', (data) => { const r = room(); if (r && profile) r.updateSettings(profile.id, data.settings || {}); });
 
-  socket.on('room:rename', (data = {}) => {
+  on('room:rename', (data) => {
     const r = room();
     if (r && profile && r.hostId === profile.id && !r.quick) { r.name = cleanText(data.name, 32) || r.name; r.emitState(); }
   });
 
-  socket.on('room:pack', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('room:pack', (data, ack) => {
     const r = room();
     if (!r || !profile) return ack({ ok: false });
     ack(r.setCustomPack(profile.id, data.pack));
   });
 
-  socket.on('room:start', (_d, ack) => {
-    ack = ackSafe(ack);
+  on('room:start', (_d, ack) => {
     const r = room();
     if (!r || !profile) return ack({ ok: false });
     ack(r.startGame(profile.id));
   });
 
-  socket.on('room:end', (_d, ack) => {
-    ack = ackSafe(ack);
+  on('room:end', (_d, ack) => {
     const r = room();
     if (!r || !profile) return ack({ ok: false });
     ack(r.endEarly(profile.id));
   });
 
-  socket.on('room:kick', (data = {}) => {
+  on('room:kick', (data) => {
     const r = room();
     if (!r || !profile || r.hostId !== profile.id || r.quick || r.phase !== 'lobby') return;
     const target = r.players.get(String(data.pid || ''));
@@ -276,8 +287,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('room:bot', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('room:bot', (data, ack) => {
     const r = room();
     if (!r || !profile || r.hostId !== profile.id) return ack({ ok: false, error: 'Only the camp counselor can invite critters.' });
     if (data.action === 'remove') {
@@ -288,19 +298,17 @@ io.on('connection', (socket) => {
     ack(r.addBot(String(data.level || 'ranger')));
   });
 
-  socket.on('chat', (data = {}) => { const r = room(); if (r && profile) r.handleChat(profile.id, data.text); });
-  socket.on('typing', (data = {}) => { const r = room(); if (r && profile) r.relayTyping(profile.id, data.text); });
-  socket.on('submit', (data = {}) => { const r = room(); if (r && profile) r.handleSubmit(profile.id, data.text); });
-  socket.on('leader:pick', (data = {}) => { const r = room(); if (r && profile) r.handleLeaderPick(profile.id, data.text); });
+  on('chat', (data) => { const r = room(); if (r && profile) r.handleChat(profile.id, data.text); });
+  on('typing', (data) => { const r = room(); if (r && profile) r.relayTyping(profile.id, data.text); });
+  on('submit', (data) => { const r = room(); if (r && profile) r.handleSubmit(profile.id, data.text); });
+  on('leader:pick', (data) => { const r = room(); if (r && profile) r.handleLeaderPick(profile.id, data.text); });
 
-  socket.on('suggest', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('suggest', (data, ack) => {
     ack(questions.suggest(cleanText(String(data.q || ''), 80), 8).map((s) => ({ id: s.id, prompt: s.prompt, total: s.total, source: s.source })));
   });
 
   // ---- Field Guide editor: generate one category on the fly ----
-  socket.on('gen:category', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('gen:category', (data, ack) => {
     if (!profile) return ack({ ok: false, error: 'Say hello first.' });
     const prompt = cleanText(String(data.prompt || ''), LIMITS.promptMax);
     if (prompt.length < 3) return ack({ ok: false, error: 'Write a longer category.' });
@@ -322,8 +330,7 @@ io.on('connection', (socket) => {
   });
 
   // ---- Topic → full question bank ----
-  socket.on('gen:bank', (data = {}, ack) => {
-    ack = ackSafe(ack);
+  on('gen:bank', (data, ack) => {
     if (!profile) return ack({ ok: false, error: 'Say hello first.' });
     if (socket.data.bankBusy) return ack({ ok: false, error: 'Already building a bank — hang tight.' });
     const topic = cleanText(String(data.topic || ''), 80);
@@ -343,14 +350,16 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     const r = room();
-    if (r && profile) r.onDisconnect(profile.id);
+    if (r && profile) r.onDisconnect(profile.id, socket.id);
   });
 });
 
 server.listen(PORT, () => {
-  log.info(`🦌 Mivimoose Party is camping on http://localhost:${PORT}`);
+  log.info(`🦌 New Folder 5 is camping on http://localhost:${PORT}`);
   log.info(`   data dir: ${DATA_DIR}`);
-  log.info(`   AI generation: ${ai.enabled ? 'ON (' + MODEL + ')' : 'off — set ANTHROPIC_API_KEY to enable (word-association fallback active)'}`);
+  log.info(`   AI Ranger: ${ai.enabled ? `on (${MODEL})` : 'off. Set ANTHROPIC_API_KEY to turn it on; until then the ranger works from the archive, Wikidata and Wikipedia'}`);
+  if (!wikimedia.CONTACT) log.info('   Tip: set MIVI_CONTACT to your site or email. Wikimedia then allows 200 lookups a minute instead of 10.');
+  if (token.odds() !== token.DEFAULT_ODDS) log.info(`   Moose Token odds: 1 in ${token.odds()} (MIVI_TOKEN_ODDS)`);
   if (process.env.KRILLION_SYNC !== '0') krillion.startAutoRefresh(3);
 });
 

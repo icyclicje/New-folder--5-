@@ -1,4 +1,4 @@
-// 📒 My Field Guide — custom question packs.
+// 📒 My Field Guide: custom question packs.
 //  • Generate any category on the fly (AI ranger or word-association fallback)
 //  • Type a TOPIC and generate a full question bank
 //  • Browse every Krillion daily (and Campfire Classics) and add them by reference
@@ -8,7 +8,7 @@ import { sfx } from './sfx.js';
 import { app } from './main.js';
 
 const TIERS = ['kindling', 'trailhead', 'backcountry', 'deepwoods'];
-const TIER_LABEL = { kindling: '🪵 Kindling (10)', trailhead: '🥾 Trailhead (30)', backcountry: '🏕️ Backcountry (60)', deepwoods: '🌲 Deep Woods (85)', golden: '🦌 Golden Antler — the nichest answer (100)' };
+const TIER_LABEL = { kindling: '🪵 Kindling (10)', trailhead: '🥾 Trailhead (30)', backcountry: '🏕️ Backcountry (60)', deepwoods: '🌲 Deep Woods (90)', golden: '🦌 Golden Antler (150)' };
 
 const loadPacks = () => store.get('mivi-packs', []);
 const savePacks = (p) => store.set('mivi-packs', p);
@@ -56,14 +56,14 @@ export function openFieldGuide({ forRoom = false } = {}) {
     if (def.error) { toast(`🌧️ Skipped “${def.prompt}”: ${def.error}`, 'err'); renderCats(); return; }
     const pack = packs.find((p) => p.id === bank.packId);
     if (!pack) return;
-    pack.categories.push(def.ref ? { ref: def.ref, prompt: def.prompt, total: def.total, source: def.source } : { prompt: def.prompt, golden: def.golden, tiers: def.tiers, generated: true, wd: def.wd, goldenScale: def.goldenScale });
+    pack.categories.push(def.ref ? { ref: def.ref, prompt: def.prompt, total: def.total, source: def.source } : { prompt: def.prompt, golden: def.golden, tiers: def.tiers, generated: true, wd: def.wd });
     persist();
     sfx.accept('trailhead');
     renderCats();
     renderPacks();
     if (bank.live) pushToRoom();
   };
-  const onDone = (d) => { if (!bank || d.reqId !== bank.reqId) return; toast(`🌲 Topic bank “${d.topic}” ready — ${d.count} categories!`, 'good'); sfx.golden(); bank = null; render(); };
+  const onDone = (d) => { if (!bank || d.reqId !== bank.reqId) return; toast(`🌲 Topic bank “${d.topic}” is ready: ${d.count} categories.`, 'good'); sfx.golden(); bank = null; render(); };
   const onErr = (d) => { if (!bank || d.reqId !== bank.reqId) return; toast(`🌧️ ${d.error}`, 'err'); bank = null; render(); };
   let genReq = null;
   app.socket.on('gen:progress', onGenProgress);
@@ -91,8 +91,8 @@ export function openFieldGuide({ forRoom = false } = {}) {
           </div>
           <ul class="fg-cats" id="fg-cats"></ul>
           <div class="fg-tabs seg">
-            <button data-tab="generate" class="${tab === 'generate' ? 'sel' : ''}">🧭 Generate a category</button>
-            <button data-tab="topic" class="${tab === 'topic' ? 'sel' : ''}">🌲 Topic → whole bank</button>
+            <button data-tab="generate" class="${tab === 'generate' ? 'sel' : ''}">🧭 Scout a category</button>
+            <button data-tab="topic" class="${tab === 'topic' ? 'sel' : ''}">🌲 Scout a topic</button>
             <button data-tab="archive" class="${tab === 'archive' ? 'sel' : ''}">🗺️ Krillion archive</button>
             <button data-tab="hand" class="${tab === 'hand' ? 'sel' : ''}">✍️ Handmade</button>
           </div>
@@ -145,7 +145,7 @@ export function openFieldGuide({ forRoom = false } = {}) {
         const p = { id: newId(), name: String(data.name || 'Imported guide').slice(0, 40), categories: data.categories.slice(0, 60) };
         packs.push(p); selId = p.id; persist(); render();
         toast(`📒 Imported ${p.categories.length} categories.`, 'good');
-      } catch { toast('That file is not a Mivimoose field guide.', 'err'); }
+      } catch { toast('That file is not a New Folder 5 field guide.', 'err'); }
     });
   }
 
@@ -156,7 +156,7 @@ export function openFieldGuide({ forRoom = false } = {}) {
     const items = pack.categories.map((c, i) => `<li><span><b>${esc(c.prompt)}</b><br><small>${c.ref ? (c.source === 'campfire' ? '🏕️ Campfire Classic' : c.source === 'ai' ? '🧭 Generated' : '🗺️ Krillion') : c.generated ? '🧭 Generated' : '✍️ Handmade'} · ${catSize(c).toLocaleString()} answers</small></span>
       <span><button class="btn btn-small btn-wood" data-edit="${i}" title="Edit">✏️</button> <button class="btn btn-small btn-danger" data-del="${i}" title="Remove">✖</button></span></li>`);
     const pending = (bank?.packId === pack.id ? bank.pending : []).map((p) => `<li class="pending"><span>🧭 ${esc(p)}<br><small>scouting answers…</small></span><span class="compass" style="font-size:1.2rem">🧭</span></li>`);
-    ul.innerHTML = items.concat(pending).join('') || '<li class="muted">This guide is empty — add categories below.</li>';
+    ul.innerHTML = items.concat(pending).join('') || '<li class="muted">This guide is empty. Add a category below.</li>';
     $$('[data-del]', ul).forEach((b) => b.addEventListener('click', () => { sfx.click(); pack.categories.splice(+b.dataset.del, 1); persist(); renderCats(); renderPacks(); }));
     $$('[data-edit]', ul).forEach((b) => b.addEventListener('click', async () => {
       sfx.click();
@@ -177,7 +177,7 @@ export function openFieldGuide({ forRoom = false } = {}) {
   }
 
   function previewHtml(def) {
-    const g = def.golden?.answer ? `<div style="--tc:${tierVar('golden')}"><b>${TIER_LABEL.golden}:</b> ${esc(def.golden.answer)}${def.golden.note ? ` — <i>${esc(def.golden.note)}</i>` : ''}</div>` : '';
+    const g = def.golden?.answer ? `<div style="--tc:${tierVar('golden')}"><b>${TIER_LABEL.golden}:</b> ${esc(def.golden.answer)}${def.golden.note ? `. <i>${esc(def.golden.note)}</i>` : ''}</div>` : '';
     return `<div class="preview-tiers">${g}${TIERS.map((t) => `<div style="--tc:${tierVar(t)}"><b>${TIER_LABEL[t]} · ${def.tiers?.[t]?.length || 0}:</b> ${esc((def.tiers?.[t] || []).slice(0, 40).join(', '))}${(def.tiers?.[t]?.length || 0) > 40 ? '…' : ''}</div>`).join('')}</div>`;
   }
 
@@ -186,8 +186,8 @@ export function openFieldGuide({ forRoom = false } = {}) {
     const pack = sel();
     const ai = app.status?.ai?.enabled;
     if (tab === 'generate') {
-      pane.innerHTML = `<p class="muted" style="margin-top:0">Type <b>any</b> category and the ${ai ? 'AI ranger generates a fair, five-tier answer board in seconds' : 'ranger builds a word-association board (add an ANTHROPIC_API_KEY on the server for full AI generation)'}.</p>
-        <form class="fg-row" id="gen-form"><input id="gen-input" maxlength="90" placeholder="e.g. Name a Pixar character" autocomplete="off"><button class="btn btn-fire" type="submit">Generate 🧭</button></form>
+      pane.innerHTML = `<p class="muted" style="margin-top:0">Type <b>any</b> category and the ranger scouts its answers, sorts them into tiers and picks a Golden Antler.${ai ? '' : ' The AI ranger is off, so this uses Wikipedia and Wikidata: good for things you can list, weaker for anything unusual.'}</p>
+        <form class="fg-row" id="gen-form"><input id="gen-input" maxlength="90" placeholder="e.g. Name a Pixar character" autocomplete="off"><button class="btn btn-fire" type="submit">🧭 Scout it</button></form>
         <div class="progress-line" id="gen-progress"></div><div id="gen-out"></div>`;
       if (genPreview) showPreview(genPreview);
       $('#gen-form', pane).addEventListener('submit', (e) => {
@@ -203,13 +203,13 @@ export function openFieldGuide({ forRoom = false } = {}) {
           if (!res?.ok) { $('#gen-progress', m.body) && ($('#gen-progress', m.body).textContent = ''); return toast(res?.error || 'The ranger came back empty-handed.', 'err'); }
           genPreview = res.def;
           const el = $('#gen-progress', m.body);
-          if (el) el.textContent = `✅ ${catSize(res.def)} answers in ${((performance.now() - t0) / 1000).toFixed(1)}s (${res.how === 'cache' ? 'from the ranger\'s notebook' : res.how === 'known' ? 'matched an existing trail' : res.how === 'assoc' ? 'word-association trail' : 'AI ranger'})`;
+          if (el) el.textContent = `✅ ${catSize(res.def)} answers in ${((performance.now() - t0) / 1000).toFixed(1)}s (${res.how === 'cache' ? 'from the ranger\'s notebook' : res.how === 'known' ? 'matched an existing trail' : res.how === 'assoc' ? 'Wikipedia and Wikidata' : 'AI ranger'})`;
           sfx.accept('backcountry');
           showPreview(res.def);
         });
       });
     } else if (tab === 'topic') {
-      pane.innerHTML = `<p class="muted" style="margin-top:0">Give the ranger a <b>topic</b> and get a whole question bank — every category with its own five-tier answer board. ${ai ? 'Categories stream in as they finish.' : 'Without an AI key, the ranger assembles the bank from every matching Krillion daily and Campfire Classic.'}</p>
+      pane.innerHTML = `<p class="muted" style="margin-top:0">Give the ranger a <b>topic</b> and get a whole bank of categories, each with its own five tiers of answers. ${ai ? 'Categories stream in as they finish.' : 'The AI ranger is off, so the bank is built from matching Krillion dailies and Campfire Classics.'}</p>
         <form class="fg-row" id="topic-form"><input id="topic-input" maxlength="80" placeholder="e.g. Harry Potter, the 1990s, dinosaurs, Japan…" autocomplete="off">
           <span class="stepper"><button type="button" id="tc-minus">−</button><b id="tc-count">8</b><button type="button" id="tc-plus">+</button></span>
           <button class="btn btn-fire" type="submit" ${bank ? 'disabled' : ''}>Build bank 🌲</button></form>
@@ -239,12 +239,12 @@ export function openFieldGuide({ forRoom = false } = {}) {
       });
     } else if (tab === 'archive') {
       kFilter.answer ??= ''; kFilter.min ??= ''; kFilter.sort ??= 'best'; kFilter.adv ??= false;
-      pane.innerHTML = `<div class="fg-row"><input id="k-q" placeholder="Search the archive — typos are fine…" value="${esc(kFilter.q)}" autocomplete="off">
+      pane.innerHTML = `<div class="fg-row"><input id="k-q" placeholder="Search the archive (typos are fine)" value="${esc(kFilter.q)}" autocomplete="off">
         <span class="seg"><button data-ks="krillion" class="${kFilter.source === 'krillion' ? 'sel' : ''}">🗺️ Krillion</button><button data-ks="campfire" class="${kFilter.source === 'campfire' ? 'sel' : ''}">🏕️ Campfire</button><button data-ks="ai" class="${kFilter.source === 'ai' ? 'sel' : ''}">🧭 Generated</button></span>
         <button class="btn btn-small btn-ghost" id="k-adv" aria-expanded="${kFilter.adv}">⚙️ Advanced</button>
         <button class="btn btn-small btn-moss" id="k-rand">＋ 10 random</button></div>
         <div class="k-adv ${kFilter.adv ? '' : 'hidden'}" id="k-adv-panel">
-          <label class="field"><span>Has the answer</span><input id="k-ans" placeholder="e.g. Pikachu — find every trail it's on" value="${esc(kFilter.answer)}" autocomplete="off"></label>
+          <label class="field"><span>Has the answer</span><input id="k-ans" placeholder="e.g. Pikachu" value="${esc(kFilter.answer)}" autocomplete="off"></label>
           <label class="field"><span>At least</span><input id="k-min" type="text" inputmode="numeric" placeholder="any" value="${esc(kFilter.min)}" autocomplete="off"></label>
           <label class="field"><span>Sort</span><select id="k-sort">${[['best', 'Best match'], ['newest', 'Newest'], ['most', 'Most answers'], ['fewest', 'Fewest answers']].map(([v, l]) => `<option value="${v}" ${kFilter.sort === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
@@ -261,7 +261,7 @@ export function openFieldGuide({ forRoom = false } = {}) {
         kFilter.list = { source: kFilter.source, items: res.results || [] };
         const items = kFilter.list.items;
         const have = new Set(sel().categories.filter((c) => c.ref).map((c) => c.ref));
-        $('#k-meta', pane).textContent = res.indexing ? 'Indexing every answer in the archive — try again in a few seconds.' : (kFilter.q || (kFilter.adv && kFilter.answer)) ? `${(res.total ?? items.length).toLocaleString()} trail${res.total === 1 ? '' : 's'} found${res.total > items.length ? ` · showing the best ${items.length}` : ''}` : '';
+        $('#k-meta', pane).textContent = res.indexing ? 'Still indexing the archive. Try again in a few seconds.' : (kFilter.q || (kFilter.adv && kFilter.answer)) ? `${(res.total ?? items.length).toLocaleString()} trail${res.total === 1 ? '' : 's'} found${res.total > items.length ? `, best ${items.length} shown` : ''}` : '';
         $('#k-list', pane).innerHTML = items.map((x) => `<li><span>${esc(x.prompt)}<br><small>${x.date ? x.date + ' · ' : ''}${x.total.toLocaleString()} answers${x.match ? ` · <b class="k-hit" style="--tc:var(--t-${x.matchTier})">${esc(x.match)}</b> (${x.matchTier === 'golden' ? 'Golden Antler' : x.matchTier})` : ''}</small></span>${have.has(x.id) ? '<small>✔ added</small>' : `<button class="btn btn-small btn-moss" data-add="${esc(x.id)}">＋</button>`}</li>`).join('') || '<li class="muted">No trails match.</li>';
         $$('[data-add]', pane).forEach((b) => b.addEventListener('click', () => {
           sfx.click();
@@ -291,7 +291,7 @@ export function openFieldGuide({ forRoom = false } = {}) {
     } else if (tab === 'hand') {
       pane.innerHTML = `<p class="muted" style="margin-top:0">${editing != null ? '✏️ Editing a category.' : 'Write your own category.'} One answer per line. Add aliases with a pipe: <code>Mountain lion|cougar|puma</code>.</p>
         <label class="field"><span>Category prompt</span><input id="h-prompt" maxlength="120" placeholder="Name a ..."></label>
-        <div class="fg-row"><label class="field" style="flex:1"><span>${TIER_LABEL.golden}</span><input id="h-golden" placeholder="The one legendary answer"></label>
+        <div class="fg-row"><label class="field" style="flex:1"><span>${TIER_LABEL.golden}</span><input id="h-golden" placeholder="Obscure, but guessable"></label>
           <label class="field" style="flex:2"><span>Golden fun fact (optional)</span><input id="h-note" maxlength="200"></label></div>
         <div class="tier-edit">${TIERS.map((t) => `<label><span style="--tc:${tierVar(t)}">${TIER_LABEL[t]}</span><textarea id="h-${t}" spellcheck="false"></textarea></label>`).join('')}</div>
         <div class="fg-row" style="margin-top:10px"><button class="btn btn-fire" id="h-save">${editing != null ? '💾 Save changes' : '＋ Add to guide'}</button>${editing != null ? '<button class="btn btn-ghost" id="h-cancel">Cancel</button>' : ''}</div>`;
@@ -330,7 +330,7 @@ export function openFieldGuide({ forRoom = false } = {}) {
       <div class="fg-row" style="margin-top:8px"><button class="btn btn-fire" id="gp-add">＋ Add to guide</button><button class="btn btn-wood" id="gp-edit">✏️ Tweak first</button></div>`;
     $('#gp-add', out).addEventListener('click', () => {
       sfx.click();
-      sel().categories.push({ prompt: def.prompt, golden: def.golden, tiers: def.tiers, generated: !!def.generated, wd: def.wd, goldenScale: def.goldenScale });
+      sel().categories.push({ prompt: def.prompt, golden: def.golden, tiers: def.tiers, generated: !!def.generated, wd: def.wd });
       genPreview = null; persist(); render();
       toast('🧭 Added to your field guide!', 'good');
     });

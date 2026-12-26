@@ -1,7 +1,9 @@
-// Mivimoose Party — app controller: connection, profile, screens, lobby.
-import { $, $$, esc, toast, modal, store, copyText, bannerStyle, closeAllModals } from './ui.js';
+// New Folder 5: app controller: connection, profile, screens, lobby.
+import { $, $$, esc, toast, store, copyText, bannerColor, isLight, closeAllModals } from './ui.js';
 import { sfx, audio } from './sfx.js';
-import { mascotSVG, mooseSVG, campfireSVG, forestSVG, starsSVG, emblemSVG, markSVG, installTextures } from './art.js';
+import { mascotSVG, camperSVG, mooseSVG, campfireSVG, stumpSVG } from './art.js';
+import { starsSVG, landscapeSVG, edgePinesSVG, grassSVG, tentSVG, lightsSVG, rackSVG, strollSVG, woodpileSVG, rucksackSVG, crossingSVG, markSVG, folderTentSVG } from './scene.js';
+import { installTextures } from './textures.js';
 import { installIcons, icon } from './icons.js';
 import { GameView } from './game.js';
 import { openTradingPost, openLeaderboard, openHowTo, openResults } from './menus.js';
@@ -24,11 +26,25 @@ window.__mivi = app; // handy for debugging in the console
 function decorate() {
   installTextures();
   installIcons();
-  $('#bg').innerHTML = forestSVG();
+  const image = (svg) => `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  $('#bg').innerHTML = `<div class="view"><img class="landscape" alt="" src="${image(landscapeSVG())}"><div class="stroll">${strollSVG()}</div></div>`;
+  $('#grass').style.backgroundImage = `url("${image(grassSVG())}")`;
   $('#stars').innerHTML = starsSVG();
+  $('#edge-l').innerHTML = edgePinesSVG(5);
+  $('#edge-r').innerHTML = edgePinesSVG(12);
+  $('#lights').innerHTML = lightsSVG(5);
   $('#brand-mark').innerHTML = markSVG();
-  $('#hero-emblem').innerHTML = emblemSVG();
-  $('#hero-moose').innerHTML = mooseSVG();
+  $('#home-rack').innerHTML = rackSVG();
+  $('#sign-rack').innerHTML = rackSVG();
+  $('#lobby-rack').innerHTML = rackSVG();
+  $('#gear-1').innerHTML = woodpileSVG();
+  $('#gear-2').innerHTML = rucksackSVG();
+  $('#scene-tent').innerHTML = folderTentSVG();
+  $('#scene-fire').innerHTML = campfireSVG();
+  $('#scene-crossing').innerHTML = crossingSVG();
+  $('#hero-moose').innerHTML = `<div class="moose-inner">${mooseSVG()}</div>`;
+  $('#camp-tent-1').innerHTML = tentSVG('#5d6d3c');
+  $('#camp-tent-2').innerHTML = tentSVG('#a8522f');
   const ff = $('#fireflies');
   for (let i = 0; i < 18; i++) {
     const f = document.createElement('div');
@@ -52,10 +68,14 @@ function renderStatus() {
   if (!st) return;
   const k = st.krillion;
   const map = k.prompts
-    ? `🗺️ Trail map: <b>${k.prompts.toLocaleString()}</b> Krillion prompts from <b>${k.days}</b> dailies${k.crawling ? ' <span class="muted">(still unrolling…)</span>' : ''}`
-    : `🗺️ Unrolling the Krillion trail map${k.crawling ? '…' : ' — not reachable right now, using Campfire Classics.'}`;
-  $('#trail-status').innerHTML = `${map}<br>🏕️ Campfire Classics: <b>${st.campfire}</b> categories<br>${st.ai.enabled ? `🧭 AI Ranger: <b>on</b> (${esc(st.ai.model)}) — instant custom categories` : '🧭 AI Ranger: off — using the word-association trail (set ANTHROPIC_API_KEY)'}<br>🔥 ${st.online} camper${st.online === 1 ? '' : 's'} online · ${st.rooms} campsite${st.rooms === 1 ? '' : 's'}`;
+    ? `🗺️ <b>${k.prompts.toLocaleString()}</b> Krillion prompts${k.crawling ? ' (still unrolling the map…)' : ''}`
+    : `🗺️ ${k.crawling ? 'Unrolling the Krillion map…' : 'Krillion is out of reach, so games use Campfire Classics'}`;
+  const ranger = st.ai.enabled ? `🧭 AI Ranger <b>on</b> (${esc(modelName(st.ai.model))})` : `🧭 AI Ranger <b>off</b>. ${esc(st.ai.reason || '')}`;
+  $('#trail-status').innerHTML = [map, `🏕️ <b>${st.campfire}</b> Campfire Classics`, ranger, `🔥 <b>${st.online}</b> camper${st.online === 1 ? '' : 's'} online`]
+    .map((x) => `<span>${x}</span>`).join('');
 }
+/** claude-opus-5-6 -> Opus 5.6 */
+const modelName = (id) => String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)$/, ' $1.$2').replace(/^./, (c) => c.toUpperCase());
 
 function connect() {
   const socket = io({ transports: ['websocket', 'polling'] });
@@ -71,6 +91,8 @@ function connect() {
   socket.on('chat:history', (list) => { $('#chat-list').innerHTML = ''; list.forEach((m) => addChat(m, false)); });
   socket.on('profile', (p) => { app.me = p; renderProfile(); });
   socket.on('kicked', () => { app.room = null; sessionStorage.removeItem('mivi-room'); show('home'); toast('🌲 The ranger escorted you out of that campsite.', 'err'); });
+  // this camper sat down in another tab: that one has the seat now
+  socket.on('elsewhere', () => { app.room = null; sessionStorage.removeItem('mivi-room'); closeAllModals(); show('home'); toast('🏕️ Your stump moved to another tab. This one is back at the trailhead.'); });
 }
 
 function hello() {
@@ -95,7 +117,8 @@ export function renderProfile() {
   const eq = p.equipped;
   $('#home-avatar').innerHTML = mascotSVG(eq.mascot, eq.hat);
   if (document.activeElement !== $('#name-input')) $('#name-input').value = p.name;
-  $('#home-rank').innerHTML = `${p.rankIcon} <b>${esc(p.rank)}</b> · ${p.rating} rating · ${p.wins} win${p.wins === 1 ? '' : 's'} · ${p.goldens} 🦌`;
+  $('#home-rank').innerHTML = `${p.rankIcon} <b>${esc(p.rank)}</b><br>${p.rating} rating, ${p.wins} win${p.wins === 1 ? '' : 's'}<br>${p.goldens} Golden Antler${p.goldens === 1 ? '' : 's'}`;
+  $('#scene-me').innerHTML = camperSVG(eq.mascot, eq.hat, { scarf: bannerColor(eq.banner, app.catalog) }) + stumpSVG();
   $('#btn-profile-chip').innerHTML = `${mascotSVG(eq.mascot, eq.hat)}<span>${esc(p.name)} · ${p.rating}</span>`;
 }
 
@@ -123,6 +146,7 @@ function onNameInput() {
 export function show(name) {
   if (app.screen === name) return;
   app.screen = name;
+  document.body.dataset.screen = name;
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === 'screen-' + name));
   const chat = $('#chat');
   if (name === 'lobby') $('#lobby-chat-dock').appendChild(chat);
@@ -179,7 +203,7 @@ async function refreshPublicRooms() {
     app.status = st;
     renderStatus();
     const ul = $('#public-rooms');
-    if (!rooms.length) { ul.innerHTML = '<li class="muted">No open campfires right now — pitch one, or take a Quick Trek!</li>'; return; }
+    if (!rooms.length) { ul.innerHTML = '<li class="muted">No smoke on the horizon. Pitch a campsite, or take a Quick Trek.</li>'; return; }
     ul.innerHTML = rooms.map((r) => `<li class="room-row"><span><b>${esc(r.name)}</b><br><small>${esc(r.mode)}${r.gimmick ? ' + ' + esc(r.gimmick) : ''} · ${r.players}/${r.maxPlayers} · ${r.phase === 'lobby' ? 'gathering' : 'in progress'}</small></span><button class="btn btn-small btn-moss" data-join="${esc(r.code)}">Join</button></li>`).join('');
     $$('[data-join]', ul).forEach((b) => b.addEventListener('click', () => { sfx.click(); joinRoom(b.dataset.join); }));
   } catch { /* offline */ }
@@ -203,11 +227,10 @@ function addChat(m, live) {
 }
 function chatColor(m) {
   const b = app.catalog?.cosmetics?.banner?.find((x) => x.id === m.banner);
-  if (!b) return 'var(--amber)';
-  if (b.color === 'gold') return 'var(--gold)';
-  if (!b.color.startsWith('#')) return '#9fd8ff';
+  if (!b) return 'var(--lantern)';
   // lift dark banner colours so names stay readable on the dark radio
-  return `color-mix(in srgb, ${b.color} 62%, #ffffff)`;
+  const c = bannerColor(b.id, app.catalog);
+  return isLight(c) ? c : `color-mix(in srgb, ${c} 55%, #ffffff)`;
 }
 
 // ---------------------------------------------------------------- lobby
@@ -226,19 +249,24 @@ function renderLobby() {
   // mini campfire preview
   const mini = $('#mini-camp');
   const N = s.settings.maxPlayers;
-  let html = `<div class="mini-fire">${campfireSVG()}</div>`;
-  for (let i = 0; i < N; i++) {
-    const a = Math.PI / 2 + (i * 2 * Math.PI) / N;
-    const x = 50 + 40 * Math.cos(a), y = 50 + 34 * Math.sin(a);
-    const p = seated.find((q) => q.seat === i);
-    html += p ? `<div class="mini-seat" style="left:${x}%;top:${y}%">${mascotSVG(p.equipped.mascot, p.equipped.hat)}</div>` : `<div class="mini-seat empty" style="left:${x}%;top:${y}%"></div>`;
+  const look = JSON.stringify([N, seated.map((p) => [p.seat, p.equipped])]);
+  if (mini.dataset.look !== look) { // redraw only when somebody sits down, leaves or changes clothes
+    mini.dataset.look = look;
+    let html = `<div class="mini-glow"></div><div class="mini-fire" style="z-index:62">${campfireSVG()}</div>`;
+    for (let i = 0; i < N; i++) {
+      const a = Math.PI / 2 + (i * 2 * Math.PI) / N;
+      const x = 50 + 39 * Math.cos(a), y = 66 + 24 * Math.sin(a);
+      const p = seated.find((q) => q.seat === i);
+      const at = `left:${x.toFixed(1)}%;top:${y.toFixed(1)}%;z-index:${Math.round(y)}`; // campers nearer the front overlap the ones behind
+      html += p ? `<div class="mini-seat" style="${at}">${camperSVG(p.equipped.mascot, p.equipped.hat, { scarf: bannerColor(p.equipped.banner, cat) })}${stumpSVG()}</div>` : `<div class="mini-seat empty" style="${at}">${stumpSVG()}</div>`;
+    }
+    mini.innerHTML = html;
   }
-  mini.innerHTML = html;
 
   // players
   $('#lobby-player-list').innerHTML = s.players.filter((p) => !p.left).sort((a, b) => (a.spectator - b.spectator) || a.seat - b.seat).map((p) => {
     const host = p.id === s.hostId ? '👑' : '';
-    const sub = p.isBot ? `Critter bot · ${cat.botLevels[p.botLevel] || ''}` : `${p.rank || ''} · ${p.rating}${p.spectator ? ' · watching' : ''}${p.connected ? '' : ' · 📡 reconnecting'}`;
+    const sub = p.isBot ? `Critter bot, ${cat.botLevels[p.botLevel] || ''}` : `${p.rank || ''} · ${p.rating}${p.spectator ? ' · watching' : ''}${p.connected ? '' : ' · 📡 reconnecting'}`;
     const kick = isHost && !s.quick && p.id !== app.me?.id ? `<button class="kick" data-kick="${esc(p.id)}" title="Send home">✖</button>` : '<span></span>';
     return `<li class="player-row ${p.id === app.me?.id ? 'me' : ''} ${p.connected ? '' : 'off'}">${mascotSVG(p.equipped.mascot, p.equipped.hat)}<div><div class="pname">${host} ${esc(p.name)} ${p.isBot ? '🐾' : ''}</div><div class="psub">${esc(sub)}</div></div>${kick}</li>`;
   }).join('');
@@ -256,11 +284,11 @@ function renderLobby() {
     const cap = s.settings.maxPlayers;
     status = s.autoStartMs != null
       ? `${cap === 2 ? '⚔️ Duel begins' : '🔥 Fire lights'} in ${Math.ceil(s.autoStartMs / 1000)}s… (${seated.length}/${cap} campers)`
-      : cap === 2 ? '⚔️ Waiting for a challenger to hike in… (1/2)' : `🥾 Waiting for more campers to hike in… (${seated.length}/${cap} — need 2)`;
+      : cap === 2 ? '⚔️ Waiting for a challenger to hike in… (1/2)' : `🥾 Waiting for more campers to hike in… (${seated.length}/${cap}, need 2)`;
   } else if (!isHost) {
     status = '⛺ Waiting for the camp counselor to light the fire…';
   } else if (seated.length < 2) {
-    status = '🪵 Need at least 2 campers — share the code or invite a critter bot.';
+    status = '🪵 A game needs 2 campers. Share the code or invite a critter bot.';
   } else status = `🔥 ${seated.length} campers ready.`;
   $('#lobby-status').textContent = status;
   if (s.quick && s.autoStartMs != null) scheduleLobbyTick();
@@ -303,8 +331,8 @@ function renderSettings(isHost) {
     <div class="settings-grid">
       <div class="set-group"><h4>Game mode</h4><div class="mode-cards">${modes}</div><p class="set-desc">${esc(cat.modes[s.mode].desc)}</p></div>
       ${s.mode === 'duel' ? `<div class="set-group duel-box"><h4>⚔️ Duel trail</h4>
-        <p class="set-desc" style="margin:0 0 8px">One question bank for the whole duel. Type any category (it's scouted on the fly) or leave it random. Hike the entire bank and it's a tie!</p>
-        <form class="fg-row" id="duel-form"><input id="duel-trail" maxlength="90" placeholder="Random Krillion daily — or type e.g. Name a dinosaur" value="${esc(s.duelTrail || '')}" ${dis ? 'disabled' : ''}>
+        <p class="set-desc" style="margin:0 0 8px">One category for the whole duel. Type any category and the ranger scouts it, or leave it random. Name every answer on it and it's a tie.</p>
+        <form class="fg-row" id="duel-form"><input id="duel-trail" maxlength="90" placeholder="Random, or type one: Name a dinosaur" value="${esc(s.duelTrail || '')}" ${dis ? 'disabled' : ''}>
         ${dis ? '' : '<button class="btn btn-small btn-fire" type="submit">Set</button><button class="btn btn-small btn-ghost" type="button" id="duel-random">🎲 Random</button>'}</form>
         <div class="pack-line">${s.duelTrail ? `Dueling on: <b>${esc(s.duelTrail)}</b>` : '🎲 A random Krillion daily (small enough to finish)'}</div></div>` : ''}
       <div class="set-group" ${s.mode === 'duel' ? 'style="display:none"' : ''}><h4>Gimmick</h4><div class="seg">${gimmicks}</div>
@@ -320,10 +348,10 @@ function renderSettings(isHost) {
         <div class="set-row"><label>Campers around the fire<small>2–8 seats</small></label>${stepper('maxPlayers', s.maxPlayers, 2, 8, 1, '', dis)}</div>
         <div class="set-row"><label>Starting lives</label>${stepper('lives', s.lives, 1, 5, 1, ' 🔥', dis || s.mode === 'lonewolf')}</div>
         <div class="set-row"><label>${s.mode === 'mystery' ? 'Average hidden fuse' : s.mode === 'wildfire' ? 'Starting fuse' : 'Fuse per turn'}</label>${stepper('fuseSec', s.fuseSec, 5, 40, 1, 's', dis)}</div>
-        <div class="set-row"><label>Extra lives<small>nicher answers roast the marshmallow faster — max one over your start</small></label>${toggle('extraLives', s.extraLives, dis || s.mode === 'lonewolf')}</div>
+        <div class="set-row"><label>Extra lives<small>points roast your marshmallow; a full roast is a life, up to one over your start</small></label>${toggle('extraLives', s.extraLives, dis || s.mode === 'lonewolf')}</div>
         ${s.extraLives ? `<div class="set-row"><label>Points per extra life</label>${stepper('extraLifeGoal', s.extraLifeGoal, 150, 1500, 50, ' pts', dis)}</div>` : ''}
         <div class="set-row"><label>Autocorrect<small>Strong fixes typos, sound-alikes, doubled letters & surnames</small></label><span class="seg">${['off', 'gentle', 'strong'].map((v) => `<button class="${s.typoTolerance === v ? 'sel' : ''}" data-typo="${v}" ${dis ? 'disabled' : ''}>${v === 'off' ? 'Off' : v === 'gentle' ? 'Gentle' : '💪 Strong'}</button>`).join('')}</span></div>
-        <div class="set-row"><label>Ranger judge<small>live-checks answers missing from generated lists (Wikidata${ai ? ' + AI' : ''}) — a nicher find can steal the Golden Antler</small></label>${toggle('aiJudge', s.aiJudge, dis)}</div>
+        <div class="set-row"><label>Ranger judge<small>checks right-sounding answers that aren't on the map with ${ai ? 'the AI ranger' : 'Wikipedia and Wikidata'}; if it's right, it counts</small></label>${toggle('aiJudge', s.aiJudge, dis)}</div>
         ${!app.room.quick ? `<div class="set-row"><label>Public campfire<small>list on the trailhead board</small></label>${toggle('isPublic', s.isPublic, dis)}</div>` : ''}
       </div>
       <details class="set-group more-rules" ${app.moreRulesOpen ? 'open' : ''}><summary><h4>⚙️ More campsite rules</h4></summary>
@@ -331,7 +359,7 @@ function renderSettings(isHost) {
         <div class="set-row"><label>Leader's Pick time<small>seconds to carve a custom category</small></label>${stepper('pickSec', s.pickSec, rg.pickSec[0], rg.pickSec[1], rg.pickSec[2], 's', dis)}</div>` : ''}
         <div class="set-row"><label>Custom-trail length<small>Leader's Pick, Echo and generated categories move on after this many answers</small></label>${stepper('genTrailMax', s.genTrailMax, rg.genTrailMax[0], rg.genTrailMax[1], rg.genTrailMax[2], '', dis, '∞')}</div>
         <div class="set-row"><label>Every-trail length<small>move on from ANY category after this many answers</small></label>${stepper('trailMax', s.trailMax, rg.trailMax[0], rg.trailMax[1], rg.trailMax[2], '', dis, '∞')}</div>
-        <div class="set-row"><label>Game length<small>${s.roundLimit ? `the game ends after round ${s.roundLimit} — standings by lives, then points` : 'play until one camper is left standing'}</small></label>${stepper('roundLimit', s.roundLimit || 0, (rg.roundLimit || [0, 30, 1])[0], (rg.roundLimit || [0, 30, 1])[1], (rg.roundLimit || [0, 30, 1])[2], ' rounds', dis, 'Last standing')}</div>
+        <div class="set-row"><label>Game length<small>${s.roundLimit ? `ends after round ${s.roundLimit}: most lives wins, then most points` : 'play until one camper is left standing'}</small></label>${stepper('roundLimit', s.roundLimit || 0, (rg.roundLimit || [0, 30, 1])[0], (rg.roundLimit || [0, 30, 1])[1], (rg.roundLimit || [0, 30, 1])[2], ' rounds', dis, 'Last standing')}</div>
         <div class="set-row"><label>Easiest tier that counts<small>Auto follows the game mode</small></label><span class="seg">${[['auto', 'Auto'], ['kindling', '🪵 All'], ['trailhead', '🥾 No Kindling'], ['backcountry', '🏕️ Backcountry+']].map(([v, l]) => `<button class="${s.tierFloor === v ? 'sel' : ''}" data-floor="${v}" ${dis ? 'disabled' : ''}>${l}</button>`).join('')}</span></div>
         <div class="set-row"><label>Moose path<small>where the moose runs after a good answer</small></label><span class="seg">${[['clockwise', '🔁 Clockwise'], ['random', '🎲 Random']].map(([v, l]) => `<button class="${s.moosePath === v ? 'sel' : ''}" data-path="${v}" ${dis ? 'disabled' : ''}>${l}</button>`).join('')}</span></div>
         <div class="set-row"><label>Golden Antler heals<small>finding the Golden Antler restores a lost life</small></label>${toggle('goldenLife', s.goldenLife, dis)}</div>
@@ -400,6 +428,12 @@ function bind() {
   $('#btn-leaderboard').addEventListener('click', () => { sfx.click(); openLeaderboard(); });
   $('#btn-howto').addEventListener('click', () => { sfx.click(); openHowTo(); });
   $('#btn-guide').addEventListener('click', () => { sfx.click(); openFieldGuide({ forRoom: false }); });
+  // boop the moose
+  $('#hero-moose').addEventListener('click', () => {
+    const m = $('#hero-moose');
+    sfx.grunt();
+    m.classList.remove('boop'); void m.offsetWidth; m.classList.add('boop');
+  });
   $('#brand-home').addEventListener('click', () => {
     sfx.click();
     if (app.room && !confirm('Leave this campsite and hike back to the trailhead?')) return;

@@ -71,7 +71,7 @@ class ProfileStore {
     return {
       id: p.id, name: p.name, rating: Math.round(p.rating), peakRating: Math.round(p.peakRating || p.rating),
       rank: r.name, rankIcon: r.icon, games: p.games, wins: p.wins, rankedGames: p.rankedGames,
-      rankedWins: p.rankedWins, goldens: p.goldens, answers: p.answers, bestScore: p.bestScore,
+      rankedWins: p.rankedWins, goldens: p.goldens, answers: p.answers, bestScore: p.bestScore, tokens: p.tokens || 0,
       equipped: p.equipped, unlocked: [...unlockedIds(p)],
     };
   }

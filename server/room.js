@@ -9,8 +9,11 @@ const { clamp, cleanText, randId, shuffle, pick, answerKey } = require('./util')
 const { ratingChanges } = require('./profiles');
 const { unlockedIds, CATALOG } = require('./cosmetics');
 const { makeBot, botTakeTurn, LEVELS } = require('./bots');
+const { scoreAnswer, awards } = require('./scoring');
+const token = require('./token');
 
 const INTRO_MS = 3200;
+const TOKEN_INTRO_MS = 7000; // somebody found the Moose Token: let it have its moment
 const POP_PAUSE_MS = 3000;
 const GEN_TIMEOUT_MS = 25000; // after this, play starts with whatever the hunt has found (it keeps searching)
 const RESULTS_MS = 15000;
@@ -24,10 +27,12 @@ function withTimeout(promise, ms, message) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(t));
 }
 
+const known = (table, key) => typeof key === 'string' && Object.hasOwn(table, key);
+
 function normalizeSettings(input, prev = DEFAULT_SETTINGS) {
   const s = { ...prev };
-  const i = input || {};
-  if (MODES[i.mode]) {
+  const i = input && typeof input === 'object' ? input : {};
+  if (known(MODES, i.mode)) {
     if (i.mode !== prev.mode) {
       // adopt the mode's defaults unless explicitly overridden in the same update
       const m = MODES[i.mode];
@@ -35,8 +40,8 @@ function normalizeSettings(input, prev = DEFAULT_SETTINGS) {
     }
     s.mode = i.mode;
   }
-  if (GIMMICKS[i.gimmick]) s.gimmick = i.gimmick;
-  if (SOURCES[i.source]) s.source = i.source;
+  if (known(GIMMICKS, i.gimmick)) s.gimmick = i.gimmick;
+  if (known(SOURCES, i.source)) s.source = i.source;
   if (i.specialEvery != null) s.specialEvery = clamp(i.specialEvery | 0, 0, 6); // 0 = every turn, 1 = every round
   if (i.maxPlayers != null) s.maxPlayers = clamp(i.maxPlayers | 0, LIMITS.minPlayers, LIMITS.maxPlayers);
   if (i.lives != null) s.lives = clamp(i.lives | 0, 1, 5);
@@ -66,7 +71,7 @@ class Room {
     this.name = cleanText(name, 32) || (quick ? 'Quick Trek' : 'Campsite ' + code);
     this.duelQuick = quick && duel;
     this.settings = normalizeSettings(quick ? { mode: duel ? 'duel' : 'classic', source: 'krillion', maxPlayers: duel ? 2 : 8, isPublic: true } : settings, DEFAULT_SETTINGS);
-    if (quick && !duel) Object.assign(this.settings, { gimmick: 'none', lives: 2, fuseSec: 12, extraLives: true, extraLifeGoal: 400 });
+    if (quick && !duel) Object.assign(this.settings, { gimmick: 'none', lives: 2, fuseSec: 12, extraLives: true, extraLifeGoal: 500 });
     if (quick && duel) Object.assign(this.settings, { gimmick: 'none', lives: 1, fuseSec: 10, extraLives: false, duelTrail: '' });
     this.customPack = null; // { name, defs }
     this.players = new Map();
@@ -146,6 +151,9 @@ class Room {
       this.resetPlayerGame(p);
       this.players.set(p.id, p);
     }
+    // the same camper in a second tab: the newest tab takes the seat, the old one is told and let go
+    const old = p.socketId && p.socketId !== socket.id ? this.io.sockets.sockets.get(p.socketId) : null;
+    if (old && old.data.roomCode === this.code) { old.leave(this.code); old.data.roomCode = null; old.emit('elsewhere'); }
     p.connected = true;
     p.socketId = socket.id;
     p.name = profile.name;
@@ -202,9 +210,9 @@ class Room {
     this.emitState();
   }
 
-  onDisconnect(pid) {
+  onDisconnect(pid, socketId) {
     const p = this.players.get(pid);
-    if (!p) return;
+    if (!p || (socketId && p.socketId !== socketId)) return; // an old connection closing after a reconnect changes nothing
     p.connected = false;
     p.disconnectedAt = Date.now();
     if (!this.connectedHumans().length) this.emptySince = Date.now();
@@ -223,6 +231,8 @@ class Room {
     Object.assign(p, {
       lives: 0, maxLives: 0, alive: false, score: 0, meter: 0, lastAnswer: null, wrong: [],
       placement: null, answers: 0, goldens: 0, ratingDelta: null,
+      streak: 0, bestStreak: 0, bonus: 0, fresh: 0, fastestMs: null, packDone: false, best: null,
+      tiers: { kindling: 0, trailhead: 0, backcountry: 0, deepwoods: 0, golden: 0 },
     });
   }
 
@@ -321,7 +331,11 @@ class Room {
     this.clearT(this.autoStartTimer);
     this.autoStartTimer = null; this.autoStartAt = null;
     this.phase = 'playing';
+    // every human camper reaches into the bag once; one lucky hand turns the whole game gold
+    const finder = participants.find((p) => !p.isBot && token.draw());
+    const introMs = finder ? TOKEN_INTRO_MS : INTRO_MS;
     this.game = {
+      token: finder ? { pid: finder.id, name: finder.name } : null,
       id: randId(4),
       order: participants.map((p) => p.id),
       ranked: this.ranked && !hasBots,
@@ -343,10 +357,11 @@ class Room {
       echoSpec: null,
       nextHolder: null,
       startedAt: Date.now(),
-      introEndsAt: Date.now() + INTRO_MS,
+      introEndsAt: Date.now() + introMs,
     };
     this.sys(`🔥 The fire is lit! ${participants.length} campers, ${mode.name}${s.gimmick !== 'none' ? ' + ' + GIMMICKS[s.gimmick].name : ''}.`, 'game');
-    this.emitEv('gamestart', { introMs: INTRO_MS });
+    if (finder) this.sys(`🦌✨ ${finder.name} reached into the bag and pulled out the MOOSE TOKEN! It's a 1 in ${token.odds().toLocaleString('en-US')} find. Every right answer this game is a Golden Antler.`, 'game');
+    this.emitEv('gamestart', { introMs, token: this.game.token, odds: finder ? token.odds() : undefined });
     this.emitState();
     const first = pick(participants).id;
     const g = this.game;
@@ -356,22 +371,25 @@ class Room {
       const t0 = Date.now();
       const job = this.hub.questions.quickCategory(s.duelTrail, { onProgress: (c) => this.categoryProgress(c) });
       job.ready.then((cat) => {
-        if (this.game !== g) return;
-        this.setT(() => { if (this.game === g) { this.setCategory(cat, 'duel', { how: job.how, ms: Date.now() - t0 }); this.startTurn(first); } }, Math.max(0, g.introEndsAt - Date.now()));
+        if (!this.inPlay(g)) return;
+        this.setT(() => { if (this.inPlay(g)) { this.setCategory(cat, 'duel', { how: job.how, ms: Date.now() - t0 }); this.startTurn(first); } }, Math.max(0, g.introEndsAt - Date.now()));
       }, (err) => {
-        if (this.game !== g) return;
+        if (!this.inPlay(g)) return;
         this.sys(`🌧️ Couldn't scout “${s.duelTrail}” (${err.message}) — dueling on a random trail instead.`);
-        this.setT(() => { if (this.game === g) { this.nextCategory('start'); this.startTurn(first); } }, Math.max(0, g.introEndsAt - Date.now()));
+        this.setT(() => { if (this.inPlay(g)) { this.nextCategory('start'); this.startTurn(first); } }, Math.max(0, g.introEndsAt - Date.now()));
       });
       return { ok: true };
     }
     this.setT(() => {
-      if (!this.game) return;
+      if (!this.inPlay(g)) return;
       this.nextCategory('start');
       this.startTurn(first);
-    }, INTRO_MS);
+    }, introMs);
     return { ok: true };
   }
+
+  /** Is this game still being played? Timers and slow searches check before they touch it: it may have ended meanwhile. */
+  inPlay(g) { return !!g && this.game === g && g.stage !== 'over' && !g.ending; }
 
   isDuel() { return !!MODES[this.settings.mode]?.duel; }
 
@@ -390,13 +408,14 @@ class Room {
   prejudge(text) {
     const g = this.game;
     if (!g?.category || !this.settings.aiJudge || !this.hub.questions.canJudge(g.category)) return;
-    clearTimeout(this._prejudgeT);
-    if (text.length < 3) return;
+    this.clearT(this._prejudgeT);
+    const paid = this.hub.ai.enabled; // Claude checks cost a little: wait for a real pause in the typing and ask less often
+    if (text.length < (paid ? 4 : 3)) return;
     const turn = g.turn;
-    this._prejudgeT = setTimeout(() => {
+    this._prejudgeT = this.setT(() => {
       if (this.game !== g || g.turn !== turn || g.stage !== 'turn') return;
       if (this.matchSafe(text)) return; // already on the list
-      const limit = 5; // free checks are rate-limited by Wikimedia, Claude checks cost a little — settled ones are remembered
+      const limit = paid ? 3 : 5; // (settled ones are remembered)
       turn.prejudged = (turn.prejudged || 0) + 1;
       if (turn.prejudged > limit) return;
       const cat = g.category;
@@ -405,7 +424,7 @@ class Room {
         if (this.game !== g || g.turn !== turn || g.category !== cat || answerKey(turn.typed || '') !== answerKey(text)) return;
         if (this.settings.liveHints) this.emitHint(turn.pid, v?.valid ? { text, status: 'verified', answer: cleanText(v.canonical || text, 80) } : { text, status: 'none' });
       }, () => {});
-    }, 240);
+    }, paid ? 600 : 240);
   }
 
   /** Autocorrect lookup that can never take a turn down with it. */
@@ -437,7 +456,7 @@ class Room {
     }
     const e = m.entry;
     if (g.usedEntries.has(e.id)) return this.emitHint(pid, { text, status: 'taken', answer: e.name, by: this.players.get(g.usedBy.get(e.id))?.name || '' });
-    if (TIER_BY_KEY[e.tier].rank < this.minTierRank()) return this.emitHint(pid, { text, status: 'banned', answer: e.name, tier: e.tier });
+    if (!g.token && TIER_BY_KEY[e.tier].rank < this.minTierRank()) return this.emitHint(pid, { text, status: 'banned', answer: e.name, tier: e.tier });
     this.emitHint(pid, { text, status: m.fuzzy ? 'fuzzy' : 'match', answer: e.name });
   }
 
@@ -468,14 +487,6 @@ class Room {
     if (g.category && g.category !== cat) g.category.active = false; // stop background searching on the old trail
     cat.active = true;
     cat.isClaimed = (e) => g.usedEntries.has(e.id);
-    cat.onGoldenMove = () => {
-      if (this.game !== g || g.category !== cat) return;
-      const now = Date.now();
-      if (now - (g.lastGoldenNews || 0) < 12000 || !['turn', 'judging'].includes(g.stage)) return;
-      g.lastGoldenNews = now;
-      this.emitEv('goldenmoved', {});
-      this.sys('🦌 The ranger found something even nichier — the Golden Antler wandered deeper into the woods…', 'game');
-    };
     g.category = cat;
     g.catAnswers = 0;
     g.catSpecial = ['leader', 'echo'].includes(reason);
@@ -497,7 +508,7 @@ class Room {
 
   eligibleRemaining() {
     const g = this.game;
-    const minRank = this.minTierRank();
+    const minRank = g.token ? 0 : this.minTierRank();
     let n = 0;
     for (const e of g.category.entries) if (!g.usedEntries.has(e.id) && TIER_BY_KEY[e.tier].rank >= minRank) n++;
     return n;
@@ -534,7 +545,7 @@ class Room {
 
   startTurn(pid) {
     const g = this.game;
-    if (!g || !pid) return;
+    if (!this.inPlay(g) || !pid) return;
     const p = this.players.get(pid);
     if (!p || !p.alive) { const n = this.nextAlive(pid); if (n && n !== pid) return this.startTurn(n); return; }
     this.clearT(g.turnTimer);
@@ -562,13 +573,26 @@ class Room {
     p.lastSubmit = now;
     const m = this.matchSafe(text);
     if (m) return this.resolveMatch(p, text, m.entry, { fuzzy: m.fuzzy });
-    if (this.canJudge()) return this.judge(p, text);
-    this.reject(p, text, 'unknown');
+    if (!this.canJudge()) return this.reject(p, text, 'unknown');
+    // each check stops the clock, so after three of them the rest run against the fuse (a right answer still counts)
+    if (g.turn.judgeCount < 3 || this.hub.questions.judgedSync(g.category, text)) return this.judge(p, text);
+    this.judgeOnTheRun(p, text);
   }
 
   canJudge() {
     const g = this.game;
-    return this.settings.aiJudge && this.hub.questions.canJudge(g.category) && g.turn.judgeCount < 3;
+    return this.settings.aiJudge && this.hub.questions.canJudge(g.category) && g.turn.judgeCount < 9;
+  }
+
+  /** The ranger checks while the fuse keeps burning. */
+  async judgeOnTheRun(p, text) {
+    const g = this.game;
+    const turn = g.turn;
+    turn.judgeCount++;
+    let verdict;
+    try { verdict = await this.hub.questions.judge(g.category, text); } catch { verdict = { valid: false, unsure: true }; }
+    if (!this.inPlay(g) || g.turn !== turn || g.stage !== 'turn') return;
+    this.rule(p, text, verdict);
   }
 
   async judge(p, text) {
@@ -585,85 +609,95 @@ class Room {
     let verdict;
     // usually already settled by the typing pre-check → effectively instant
     try { verdict = await this.hub.questions.judge(g.category, text); }
-    catch (err) { verdict = { valid: false, error: true }; }
-    if (this.game !== g || g.turn !== turn || g.stage !== 'judging') return;
+    catch { verdict = { valid: false, unsure: true }; }
+    if (!this.inPlay(g) || g.turn !== turn || g.stage !== 'judging') return;
     const pausedFor = Date.now() - turn.pausedAt;
     if (g.roundFuseEndsAt) g.roundFuseEndsAt += pausedFor;
     const remain = Math.max(1500, turn.paused);
+    turn.startedAt += pausedFor; // waiting for the ranger doesn't count against a quick answer
     turn.endsAt = Date.now() + remain;
     turn.paused = null;
     g.stage = 'turn';
     g.turnTimer = this.setT(() => this.onFuse(turn.id), remain);
     this.emitEv('resume', { pid: p.id, turnId: turn.id, remainingMs: remain, totalMs: turn.totalMs });
-    if (verdict && verdict.valid) {
+    this.rule(p, text, verdict);
+  }
+
+  /** Act on the ranger's ruling. */
+  rule(p, text, verdict) {
+    const g = this.game;
+    if (verdict?.valid) {
       const canon = cleanText(verdict.canonical || '', 80) || text;
       const cat = g.category;
       // the item may already be on the map under another of its names ("T rex" → Tyrannosaurus)
       const names = [canon, ...(verdict.names || []).map((n) => cleanText(n, 80))].filter(Boolean);
       let entry = names.map((n) => cat.match(n, { typo: false })?.entry).find(Boolean);
-      const tier = TIER_BY_KEY[verdict.tier] && verdict.tier !== 'golden' ? verdict.tier : 'deepwoods';
+      const tier = known(TIER_BY_KEY, verdict.tier) && verdict.tier !== 'golden' ? verdict.tier : 'deepwoods';
+      const fresh = !entry;
       if (!entry) entry = cat.add([...new Set([...names, text])].join('|'), tier);
       else cat.addAlias(entry, text);
-      // a player answer nicher than the current Golden Antler takes the antler (if nobody's found it yet)
-      if (entry && !g.usedEntries.has(entry.id)) {
-        const score = cat.goldenScale === 'sl' ? verdict.sl : cat.goldenScale === 'pct' ? verdict.known_pct : undefined;
-        if (Number.isFinite(score) && score < cat.goldenScore) {
-          const prev = cat.onGoldenMove;
-          cat.onGoldenMove = null; // no "it wandered off" news — they're standing on it
-          if (cat.offerGolden(entry, score, `Found by ${p.name} — nichier than anything on the ranger's map!`)) this.sys(`🦌✨ ${p.name}'s answer is so niche it became the new Golden Antler!`, 'game');
-          cat.onGoldenMove = prev;
-        }
-      }
-      if (entry) return this.resolveMatch(p, text, entry, { judged: true });
+      if (entry) return this.resolveMatch(p, text, entry, { judged: true, fresh });
     }
-    this.reject(p, text, verdict?.error ? 'judge-error' : 'unknown');
+    this.reject(p, text, verdict?.unsure ? 'judge-error' : 'unknown', verdict?.why ? { why: verdict.why } : {});
   }
 
   reject(p, text, reason, extra = {}) {
     p.wrong = [...(p.wrong || []), { text, reason }].slice(-4);
+    if (this.game?.turn?.pid === p.id) this.game.turn.missed = true;
     this.emitEv('reject', { pid: p.id, text, reason, ...extra });
     this.emitState();
   }
 
-  resolveMatch(p, text, entry, { fuzzy = false, judged = false } = {}) {
+  resolveMatch(p, text, entry, { fuzzy = false, judged = false, fresh = false } = {}) {
     const g = this.game;
     if (g.usedEntries.has(entry.id)) {
       const by = this.players.get(g.usedBy.get(entry.id));
       return this.reject(p, text, 'taken', { answer: entry.name, by: by?.name });
     }
-    const tier = TIER_BY_KEY[entry.tier];
-    if (tier.rank < this.minTierRank()) return this.reject(p, text, 'too-common', { answer: entry.name, tier: entry.tier });
+    if (!g.token && TIER_BY_KEY[entry.tier].rank < this.minTierRank()) return this.reject(p, text, 'too-common', { answer: entry.name, tier: entry.tier });
 
     // ✔ accepted
     this.clearT(g.turnTimer);
     g.usedEntries.add(entry.id);
     g.usedBy.set(entry.id, p.id);
-    const pts = tier.pts;
-    p.score += pts;
+    const tier = g.token ? 'golden' : entry.tier; // the Moose Token turns every right answer gold
+    const now = Date.now();
+    const elapsedMs = Math.max(0, now - g.turn.startedAt);
     p.answers++;
-    if (entry.tier === 'golden') p.goldens++;
+    p.tiers[tier]++;
+    p.streak++;
+    p.bestStreak = Math.max(p.bestStreak, p.streak);
+    if (p.fastestMs == null || elapsedMs < p.fastestMs) p.fastestMs = elapsedMs;
+    if (fresh && TIER_BY_KEY[entry.tier].rank >= 2) p.fresh++;
+    const s = scoreAnswer({ tier, natural: entry.tier, elapsedMs, remainingMs: g.turn.endsAt - now, streak: p.streak, fresh, seen: p.tiers, packDone: p.packDone, minRank: this.minTierRank() });
+    if (s.pack) p.packDone = true;
+    const pts = s.total;
+    p.score += pts;
+    p.bonus += pts - s.base;
+    if (!p.best || pts > p.best.pts) p.best = { text: entry.name, tier, pts };
+    if (tier === 'golden') p.goldens++;
     let lifeGained = false;
     const goal = this.settings.extraLifeGoal;
-    if (entry.tier === 'golden' && this.settings.goldenLife && p.lives < p.maxLives) {
+    if (entry.tier === 'golden' && this.settings.goldenLife && p.lives < p.maxLives) { // (the trail's own antler, even in a token game)
       p.lives++;
       lifeGained = true;
     } else if (this.settings.extraLives && p.lives < p.maxLives) {
-      p.meter += pts;
+      p.meter += s.meter;
       if (p.meter >= goal) {
         p.lives++;
-        p.meter = p.lives >= p.maxLives ? 0 : p.meter - goal;
+        p.meter = p.lives >= p.maxLives ? 0 : Math.min(goal - 1, p.meter - goal);
         lifeGained = true;
       }
     }
-    p.lastAnswer = { text: entry.name, tier: entry.tier };
+    p.lastAnswer = { text: entry.name, tier };
     p.wrong = [];
-    g.log.push({ pid: p.id, name: p.name, text: entry.name, tier: entry.tier, pts });
+    g.log.push({ pid: p.id, name: p.name, text: entry.name, tier, pts });
     if (g.log.length > 80) g.log.shift();
     g.lastAccepted = { pid: p.id, text: entry.name, prompt: g.category.prompt };
     g.catAnswers++;
     g.passes++;
     this.emitEv('accept', {
-      pid: p.id, typed: text, answer: entry.name, tier: entry.tier, pts, fuzzy, judged, lifeGained,
+      pid: p.id, typed: text, answer: entry.name, tier, pts, base: s.base, bonuses: s.bonuses, streak: p.streak, fuzzy, judged, fresh, lifeGained,
       note: entry.tier === 'golden' ? entry.note || '' : undefined, lives: p.lives, meter: p.meter, score: p.score,
     });
     if (lifeGained) this.sys(`🍡 ${p.name} roasted a perfect marshmallow and earned an extra life!`, 'game');
@@ -696,6 +730,7 @@ class Room {
     if (this.eligibleRemaining() > 0 || g.category.complete === false) return false;
     this.clearT(g.turnTimer);
     g.stage = 'intermission';
+    g.ending = true;
     this.sys(`🤝 Every answer on “${g.category.prompt}” has been hiked — the duel is a TIE!`, 'game');
     this.emitState();
     this.setT(() => this.endGame(null, { tie: true }), 1800);
@@ -709,6 +744,7 @@ class Room {
     this.clearT(g.turnTimer);
     g.stage = 'intermission';
     p.lives = Math.max(0, p.lives - 1);
+    p.streak = 0;
     const eliminated = p.lives <= 0;
     if (eliminated) {
       p.alive = false;
@@ -726,6 +762,7 @@ class Room {
 
     const alive = this.aliveIds();
     if (alive.length <= 1) {
+      g.ending = true;
       this.emitState();
       this.setT(() => this.endGame(alive[0] || null), 2400);
       return;
@@ -736,6 +773,7 @@ class Room {
     const duel = this.isDuel();
     if (this.settings.roundLimit && g.round > this.settings.roundLimit && !duel && !g.ranked) {
       this.sys(`🌙 That was the last of ${this.settings.roundLimit} rounds — the fire's burning low.`, 'game');
+      g.ending = true;
       this.emitState();
       this.setT(() => { if (this.game === g) this.finishOnStandings('rounds'); }, POP_PAUSE_MS);
       return;
@@ -745,7 +783,7 @@ class Room {
     if (special && this.settings.gimmick === 'echotrail') this.prepareEcho(); // start right away, during the pause
     this.emitState();
     this.setT(() => {
-      if (this.game !== g) return;
+      if (!this.inPlay(g)) return;
       if (special) this.beginSpecial();
       else if (duel) this.startTurn(g.nextHolder); // a duel stays on its one trail
       else { this.nextCategory('pop'); this.startTurn(g.nextHolder); }
@@ -759,10 +797,12 @@ class Room {
     p.placement = this.aliveIds().length + 1;
     this.emitEv('forfeit', { pid: p.id, placement: p.placement });
     const alive = this.aliveIds();
-    if (g.stage === 'over') return;
+    if (g.stage === 'over' || g.ending) return; // the game is already wrapping up
     if (alive.length <= 1) {
       this.clearT(g.turnTimer);
-      if (g.stage !== 'intermission') g.stage = 'intermission';
+      this.clearT(g.special?.timer);
+      g.ending = true;
+      g.stage = 'intermission';
       this.setT(() => this.endGame(alive[0] || null), 1200);
       return;
     }
@@ -833,6 +873,7 @@ class Room {
 
   beginSpecial() {
     const g = this.game;
+    if (!this.inPlay(g)) return;
     if (this.settings.gimmick === 'leaderpick') {
       const leaderId = this.pickerId();
       g.lastPicker = leaderId;
@@ -848,7 +889,7 @@ class Room {
       this.emitEv('special', { kind: 'leaderpick', leaderId, pickBy: this.settings.pickBy, deadline: pickMs, totalMs: pickMs, suggestions });
       this.emitState();
       g.special.timer = this.setT(() => this.autoLeaderPick(), pickMs);
-      if (leader?.isBot) this.setT(() => { if (g.stage === 'picking' && g.special?.leaderId === leaderId) this.handleLeaderPick(leaderId, pick(suggestions)); }, 2600);
+      if (leader?.isBot) this.setT(() => { if (this.inPlay(g) && g.stage === 'picking' && g.special?.leaderId === leaderId) this.handleLeaderPick(leaderId, pick(suggestions)); }, 2600);
     } else if (this.settings.gimmick === 'echotrail') {
       this.runEcho();
     }
@@ -874,7 +915,7 @@ class Room {
       if (!t || t === g.special.specText) return;
       g.special.specText = t;
       g.special.specCount++;
-      this.hub.questions.quickCategory(t); // result is deduped/cached in the generator
+      this.hub.questions.prewarm(t, { speculative: true }); // joined, not repeated, when the sign is carved
     }, 1100);
   }
 
@@ -892,6 +933,7 @@ class Room {
   /** Generate a category on the fly and start the round as soon as it's playable. */
   runGeneration(text, reason, extra = {}) {
     const g = this.game;
+    if (!this.inPlay(g)) return;
     g.stage = 'generating';
     g.special = { ...(g.special || {}), type: g.special?.type || reason, generating: text, progress: 0, startedAt: Date.now() };
     this.emitEv('generating', { text, reason, ...extra });
@@ -914,14 +956,15 @@ class Room {
       throw err;
     });
     playable.then((cat) => {
-      if (this.game !== g || g.stage !== 'generating') return;
+      if (!this.inPlay(g) || g.stage !== 'generating') return;
+      if (job.how === 'closest') this.sys(`🧭 The ranger has no good list for “${text}”, so here's the closest real trail instead.`);
       this.setCategory(cat, reason, { ...extra, how: job.how, ms: Date.now() - g.special.startedAt });
       // keep pushing late-arriving answers to the counter
       job.done?.then?.((c) => { if (this.game === g && g.category === c) this.io.to(this.code).emit('genprogress', { count: c.size, counts: c.counts(), done: true }); }).catch(() => {});
       g.special = null;
       this.startTurn(g.nextHolder);
     }).catch((err) => {
-      if (this.game !== g || g.stage !== 'generating') return;
+      if (!this.inPlay(g) || g.stage !== 'generating') return;
       job.abort?.();
       g.special = null;
       // nothing mappable at all: the closest known trail to what was asked beats a random one
@@ -959,7 +1002,7 @@ class Room {
     if (turn && !turn.hidden && this.hub.ai.enabled) {
       this.setT(() => {
         if (this.game !== g || g.turn !== turn || g.stage !== 'turn' || g.echoSpec !== spec) return;
-        spec.promise.then((p) => { if (g.echoSpec === spec && !spec.started) { spec.started = true; this.hub.questions.quickCategory(p); } }).catch(() => {});
+        spec.promise.then((p) => { if (g.echoSpec === spec && !spec.started) { spec.started = true; this.hub.questions.prewarm(p, { speculative: true }); } }).catch(() => {});
       }, turn.totalMs * 0.5);
     }
   }
@@ -970,13 +1013,13 @@ class Room {
     if (!last) return;
     if (!g.echoSpec || g.echoSpec.answer !== last.text) this.maybeSpeculateEcho();
     const spec = g.echoSpec;
-    if (spec && !spec.started && this.hub.ai.enabled) {
-      spec.promise.then((p) => { if (!spec.started) { spec.started = true; this.hub.questions.quickCategory(p); } }).catch(() => {});
-    }
+    // it's really happening now: start (or confirm) the full search during the pause
+    if (spec && this.hub.ai.enabled) spec.promise.then((p) => { spec.started = true; if (this.inPlay(g)) this.hub.questions.prewarm(p); }).catch(() => {});
   }
 
   runEcho() {
     const g = this.game;
+    if (!this.inPlay(g)) return;
     const last = g.lastAccepted;
     if (!last) { this.nextCategory('pop'); this.startTurn(g.nextHolder); return; }
     g.stage = 'generating';
@@ -988,12 +1031,12 @@ class Room {
     const promptP = spec ? spec.promise : this.hub.questions.echoPrompt(last.prompt, last.text);
     withTimeout(promptP, 9000, 'echo timeout')
       .then((prompt) => {
-        if (this.game !== g) return;
+        if (!this.inPlay(g)) return;
         g.echoSpec = null;
         this.runGeneration(prompt, 'echo', { from: last.text });
       })
       .catch(() => {
-        if (this.game !== g) return;
+        if (!this.inPlay(g)) return;
         g.echoSpec = null;
         this.runGeneration(`Name something linked to "${last.text}"`, 'echo', { from: last.text });
       });
@@ -1039,6 +1082,10 @@ class Room {
     const g = this.game;
     if (!g || g.stage === 'over') return;
     this.clearT(g.turnTimer);
+    this.clearT(g.special?.timer);
+    this.clearT(g.special?.specTimer);
+    this.clearT(this._prejudgeT);
+    g.echoSpec?.controller?.abort();
     g.stage = 'over';
     if (g.category) g.category.active = false;
     const winner = winnerId ? this.players.get(winnerId) : null;
@@ -1063,6 +1110,7 @@ class Room {
         pr.games++;
         pr.answers += p.answers;
         pr.goldens += p.goldens;
+        if (g.token) pr.tokens = (pr.tokens || 0) + 1; // everyone who was there gets the keepsakes
         pr.bestScore = Math.max(pr.bestScore, p.score);
         if (p.placement === 1 && countsForWins && !tie) pr.wins++;
         if (ranked) {
@@ -1083,12 +1131,13 @@ class Room {
       results.push({
         pid: p.id, name: p.name, isBot: p.isBot, placement: p.placement, score: p.score, answers: p.answers,
         goldens: p.goldens, ratingDelta: p.ratingDelta, rating: p.rating, rank: pr ? rankFor(pr.rating).name : null, unlocks, equipped: p.equipped,
+        lives: p.lives, tiers: p.tiers, bonus: p.bonus, bestStreak: p.bestStreak, best: p.best,
       });
     }
     store.save();
     this.phase = 'ended';
     if (winner && !standings) this.sys(`🏆 ${winner.name} is the last camper standing! ${countsForWins ? '' : '(Wins only count with 2+ human campers.)'}`, 'game');
-    this.emitEv('gameover', { winnerId, results, ranked, tie, resultsMs: RESULTS_MS });
+    this.emitEv('gameover', { winnerId, results, ranked, tie, token: g.token, awards: awards(parts), resultsMs: RESULTS_MS });
     this.emitState();
     // refresh profiles for everyone who played
     for (const h of humans) {
@@ -1136,6 +1185,7 @@ class Room {
       rank: p.isBot ? null : rankFor(p.rating || 1000).name,
       lives: p.lives, maxLives: p.maxLives, alive: p.alive, score: p.score, meter: p.meter,
       lastAnswer: p.lastAnswer, wrong: p.wrong, placement: p.placement, answers: p.answers, goldens: p.goldens,
+      streak: p.streak, tiers: p.tiers, packDone: p.packDone,
     }));
     let game = null;
     if (g) {
@@ -1145,7 +1195,7 @@ class Room {
         paused: g.stage === 'judging',
       } : null;
       game = {
-        stage: g.stage, round: g.round, ranked: g.ranked,
+        stage: g.stage, round: g.round, ranked: g.ranked, token: g.token,
         category: g.category ? g.category.publicInfo() : null,
         used: g.usedEntries.size,
         log: g.log.slice(-40),
@@ -1162,7 +1212,7 @@ class Room {
         } : null,
         leaderId: this.settings.gimmick === 'leaderpick' && g.stage !== 'intro' && this.settings.pickBy === 'leader' ? this.clearLeader() : null,
         nextPicker: this.settings.gimmick === 'leaderpick' && g.stage !== 'intro' && this.settings.pickBy === 'rotate' ? this.pickerId() : null,
-        minTier: this.minTierKey(),
+        minTier: g.token ? 'kindling' : this.minTierKey(),
         trailLeft: (() => { const l = this.trailLimit(); return l ? Math.max(0, l - g.catAnswers) : null; })(),
         catSpecial: !!g.catSpecial,
         echoFrom: this.settings.gimmick === 'echotrail' ? g.lastAccepted?.text || null : null,

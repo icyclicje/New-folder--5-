@@ -1,4 +1,4 @@
-// Mivimoose Party — one consistent duotone line-icon set (24×24, round caps), injected as an SVG sprite.
+// New Folder 5: one consistent duotone line-icon set (24×24, round caps), injected as an SVG sprite.
 // Every emoji the UI (or the server) prints is swapped for its icon by a small DOM observer, so icons
 // look the same on every platform instead of depending on the OS emoji font.
 
@@ -7,6 +7,8 @@ const D = 'style="fill:currentColor;fill-opacity:var(--duo,.2)"';
 const S = 'fill="currentColor" stroke="none"';
 
 const ICONS = {
+  token: `<circle ${D} cx="12" cy="12" r="9.3"/><path d="M9.4 11.2h5.2l.5 3.6c.2 1.7-1.2 3.2-3.1 3.2s-3.3-1.5-3.1-3.2Z"/><path d="M9.4 11.2C7.4 11 6 9.6 5.8 7.4M14.6 11.2c2-.2 3.4-1.6 3.6-3.8M8 9.9V7.8M16 9.9V7.8"/>`,
+  track: `<path ${D} d="M11 20.5C5.5 20 4.6 11.5 9.6 4.5c1.5 2.5 2.2 9.5 1.4 16ZM13 20.5c5.5-.5 6.4-9 1.4-16-1.5 2.5-2.2 9.5-1.4 16Z"/>`,
   fire: `<path ${D} d="M12 21.5c3.6 0 6-2.6 6-6.1 0-2.6-1.3-4.3-2.6-5.6-.2 1.5-.9 2.5-1.9 3 .4-3.5-1.2-6.6-3.7-9.3.1 3-1.4 4.6-2.9 6.3C5.6 11.3 6 13.2 6 15.4c0 3.5 2.4 6.1 6 6.1Z"/><path d="M12 21.5c-1.6 0-2.7-1.2-2.7-2.8 0-1.6 1.1-2.6 2.2-3.8.2 1 .7 1.6 1.4 1.8.5-.5.8-1.2.9-2 1 1 1.4 2.2 1.4 3.4 0 2-1.4 3.4-3.2 3.4Z"/>`,
   moose: `<path ${D} d="M9.2 10.4h5.6l.7 5.3c.3 2.6-1.4 5.3-3.5 5.3s-3.8-2.7-3.5-5.3Z"/><path d="M10.7 18.4v.01M13.3 18.4v.01"/><path ${D} d="M9.2 10.4C6.4 10.3 4 8.5 3.4 5.5c.9.5 1.6.6 2.3.3-.4-1-.4-2-.1-2.9.8.9 1.6 1.4 2.5 1.6.1-.9.4-1.6.9-2.3.6 1.9 1 4.8.2 8.2Z"/><path ${D} d="M14.8 10.4c2.8-.1 5.2-1.9 5.8-4.9-.9.5-1.6.6-2.3.3.4-1 .4-2 .1-2.9-.8.9-1.6 1.4-2.5 1.6-.1-.9-.4-1.6-.9-2.3-.6 1.9-1 4.8-.2 8.2Z"/><path d="m9 11.4-2.6 1.4M15 11.4l2.6 1.4"/>`,
   antler: `<path ${D} d="M7 21.5c.2-3.9 1.4-6.9 3.8-9.1-1.4-1.7-1.9-3.9-1.4-6.4 1 1.1 1.9 1.8 3 2-.1-1.6.4-3.2 1.4-4.5.6 1.6 1.5 2.8 2.7 3.4.4-1 1.1-1.8 2.1-2.4.2 1.6-.1 3.3-1 4.8 1 0 1.9-.4 2.7-1.1-.6 2.7-2.6 4.8-5.5 5.4-2.4.5-4.5 2.4-5.2 7.9Z"/>`,
@@ -98,7 +100,7 @@ const EMOJI_RAW = {
   '🍂': 'leaf', '🍃': 'leaf', '🌿': 'leaf', '🍁': 'maple', '🪶': 'feather', '✨': 'sparkles', '🌟': 'star', '⭐': 'star',
   '💨': 'wind', '🌰': 'acorn', '🥜': 'acorn', '🔦': 'flashlight', '🌐': 'globe', '⚠': 'warning', '💪': 'bolt',
   '⚙': 'gear', '🔁': 'repeat', '🦊': 'fox', '🐺': 'wolf', '🎩': 'hat', '🏳': 'flag', '🎁': 'gift', '❓': 'question',
-  '🌋': 'volcano', '🌱': 'seedling',
+  '🌋': 'volcano', '🌱': 'seedling', '⚡': 'bolt', '😅': 'wind', '🌙': 'night', '🫎': 'moose', '🪙': 'token',
 };
 const EMOJI = Object.fromEntries(Object.entries(EMOJI_RAW).map(([k, v]) => [k.replace(/️/g, ''), v]));
 const MEDAL_TONE = { '🥇': 'gold', '🥈': 'silver', '🥉': 'bronze' };

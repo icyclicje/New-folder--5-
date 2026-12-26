@@ -16,8 +16,7 @@
  *  2. Common names: English aliases for the famous members ("soccer", "pigeon", "T. rex").
  *  3. The long tail (background): thousands of Backcountry / Deep Woods members, then deeper pages.
  *  4. Taxon categories: famous common-name items described as members ("eagle: large bird").
- *  5. Golden Antler: the nichest verifiable member — fewest Wikipedia editions, ties broken by
- *     the fewest Wikipedia readers — with its Wikipedia first sentence as the fun fact.
+ *  5. Golden Antler (when Claude isn't choosing it): obscure but guessable, with a good story. See golden.js.
  *
  * Fame = number of Wikipedia language editions covering the item (sitelinks), discounted when
  * English Wikipedia has no article. Tiers come from fame percentiles.
@@ -28,10 +27,14 @@
  */
 const fs = require('fs');
 const { Category } = require('./answers');
-const { cleanText, answerKey, normalize, typoDistance, typoBudget, wordList } = require('./util');
+const { TIER_BY_KEY } = require('./config');
+const { cleanText, answerKey, normalize, typoDistance, typoBudget, wordList, foldWord } = require('./util');
 
-const CONTACT = cleanText(process.env.MIVI_CONTACT || '', 120);
-const UA = `MivimooseParty/1.2 (campfire party game; question generator${CONTACT ? '; ' + CONTACT : ''})`;
+const wm = require('./wikimedia');
+const golden = require('./golden');
+
+const { UA } = wm;
+const FRUGAL = !wm.CONTACT; // 10 Wikimedia requests a minute: names are looked up through the query engines instead
 const QLEVER = process.env.MIVI_QLEVER_URL || 'https://qlever.dev/api/wikidata'; // (the old uni-freiburg address now 308-redirects here)
 const WDQS = 'https://query.wikidata.org/sparql';
 const API = 'https://www.wikidata.org/w/api.php';
@@ -54,42 +57,64 @@ const planCache = new Map();
 const qid = (uri) => uri.slice(uri.lastIndexOf('/') + 1);
 const lru = (map, max) => { while (map.size > max) map.delete(map.keys().next().value); };
 
-// Polite request queue for the Wikidata/Wikipedia APIs: a few at a time, back off on 429.
-const apiQueue = { active: 0, max: 4, q: [] };
-function queued(fn) {
+// Polite request queue for the query engines and Datamuse. QLever does the big scans; it allows a short burst and then
+// about a request a second, so it gets a token bucket and small name lookups go to the official service instead.
+// (The Wikipedia/Wikidata APIs have their own doorway with a per-minute allowance: wikimedia.js.)
+const hostQueues = new Map();
+const buckets = new Map();
+/** Wait for a turn at a host that meters requests. Rejects if the wait would be longer than `patience` ms. */
+async function turnAt(host, patience) {
+  if (!/qlever/.test(host)) return;
+  const b = buckets.get(host) || { tokens: 9, at: Date.now() };
+  const now = Date.now();
+  b.tokens = Math.min(9, b.tokens + ((now - b.at) / 1000) * 0.9) - 1;
+  b.at = now;
+  buckets.set(host, b);
+  if (b.tokens >= 0) return;
+  const wait = (-b.tokens / 0.9) * 1000;
+  if (wait > patience) { b.tokens += 1; throw new Error('that engine is busy'); }
+  await new Promise((r) => setTimeout(r, wait));
+}
+function queued(host, fn) {
+  let hq = hostQueues.get(host);
+  if (!hq) hostQueues.set(host, (hq = { active: 0, max: /qlever/.test(host) ? 3 : 5, q: [] }));
   return new Promise((resolve, reject) => {
-    const run = () => { apiQueue.active++; fn().then(resolve, reject).finally(() => { apiQueue.active--; if (apiQueue.q.length) apiQueue.q.shift()(); }); };
-    if (apiQueue.active < apiQueue.max) run(); else apiQueue.q.push(run);
+    const run = () => { hq.active++; fn().then(resolve, reject).finally(() => { hq.active--; if (hq.q.length) hq.q.shift()(); }); };
+    if (hq.active < hq.max) run(); else hq.q.push(run);
   });
 }
 
 // Rate-limit circuit breaker: a host that says 429 is left alone for a while and the other engine takes over.
 const cooldown = new Map(); // host -> until (ms)
 const hostOf = (url) => { try { return new URL(url).host; } catch { return url; } };
-const cooling = (url) => (cooldown.get(hostOf(url)) || 0) > Date.now();
+const isWikimediaApi = (url) => /^https:\/\/(en\.wikipedia|www\.wikidata)\.org\/(w|api)\//.test(url);
+const cooling = (url) => (isWikimediaApi(url) ? wm.allowance() <= 0 : (cooldown.get(hostOf(url)) || 0) > Date.now());
 function coolDown(url, res) {
-  const secs = Math.min(120, Math.max(15, parseFloat(res?.headers?.get?.('retry-after')) || 30));
+  const secs = Math.min(120, Math.max(8, parseFloat(res?.headers?.get?.('retry-after')) || 10));
   cooldown.set(hostOf(url), Date.now() + secs * 1000);
 }
 
-async function getJSON(url, ms, accept = 'application/json') {
-  const isApi = !url.includes('/sparql') && !url.includes('qlever');
+async function getJSON(url, ms, accept = 'application/json', urgent = false, form = null) {
+  if (isWikimediaApi(url)) return wm.fetchJSON(url, { ms, urgent });
   if (cooling(url)) throw new Error('rate-limited (cooling down)');
-  const once = async () => {
+  await turnAt(hostOf(url), Math.min(3000, ms / 2));
+  return queued(hostOf(url), async () => {
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(url, { headers: { 'User-Agent': UA, 'Api-User-Agent': UA, Accept: accept }, signal: AbortSignal.timeout(ms) });
+      if (cooling(url)) throw new Error('rate-limited (cooling down)');
+      const res = await fetch(url, {
+        headers: { 'User-Agent': UA, Accept: accept, ...(form ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+        ...(form ? { method: 'POST', body: form } : {}), signal: AbortSignal.timeout(ms),
+      });
       if (res.status === 429) {
-        // query engines: hand over to the other engine right away; APIs: brief polite retry
-        if (!isApi || attempt >= 2) { coolDown(url, res); throw new Error('HTTP 429'); }
-        const wait = Math.min(3000, (parseFloat(res.headers.get('retry-after')) || 0.6 * (attempt + 1)) * 1000);
-        await new Promise((r) => setTimeout(r, wait));
-        continue;
+        // usually just a burst: pause and ask again, then hand over to the other engine
+        if (attempt < 2 && !(parseFloat(res.headers.get('retry-after')) > 3)) { await new Promise((r) => setTimeout(r, 700 * (attempt + 1) + Math.random() * 400)); continue; }
+        coolDown(url, res);
+        throw new Error('HTTP 429');
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json();
     }
-  };
-  return isApi ? queued(once) : once();
+  });
 }
 
 const cap = (s) => s.replace(/^\p{L}/u, (c) => c.toUpperCase());
@@ -103,11 +128,11 @@ function labelVariants(text) {
 }
 const lit = (s) => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"@en';
 
-/** Exact English-label lookup on QLever (~0.5s) — fallback when the search API is unavailable. */
+/** Exact English-label lookup (~0.5s) — fallback when the search is unavailable. */
 async function labelLookup(text, limit) {
   const values = labelVariants(text).map(lit).join(' ');
   const q = `SELECT ?i (SAMPLE(?l) AS ?label) (SAMPLE(?d) AS ?desc) (MAX(?s) AS ?sl) WHERE { VALUES ?l { ${values} } ?i rdfs:label ?l . ?i wikibase:sitelinks ?s . OPTIONAL { ?i schema:description ?d . FILTER(LANG(?d) = "en") } } GROUP BY ?i ORDER BY DESC(?sl) LIMIT ${limit}`;
-  const rows = await sparql(q, { ms: 5000 });
+  const rows = await sparql(q, { ms: 5000, prefer: 'wdqs' });
   return rows.map((r) => ({ id: qid(r.i.value), label: r.label?.value || text, description: r.desc?.value || '', matched: r.label?.value || text, sl: +(r.sl?.value || 0) }));
 }
 
@@ -118,11 +143,11 @@ const cleanWpTitle = (t) => cleanText(String(t || '').replace(/\s*\([^)]*\)\s*$/
  * One Wikipedia search request: matching pages with their Wikidata IDs, descriptions, redirect names
  * (nicknames, abbreviations, old spellings) and categories, plus the engine's spelling suggestion.
  */
-function wikiSearchPages(q, limit = 5) {
+function wikiSearchPages(q, limit = 5, urgent = false) {
   const key = normalize(q) + ':' + limit;
   if (wikiCache.has(key)) return wikiCache.get(key);
   const url = `${WP_API}?action=query&format=json&formatversion=2&generator=search&gsrsearch=${encodeURIComponent(cleanText(q, 140))}&gsrlimit=${limit}&gsrinfo=suggestion&prop=pageprops|description|redirects|categories&ppprop=wikibase_item&rdlimit=max&rdnamespace=0&cllimit=max&clshow=!hidden&redirects=1`;
-  const p = getJSON(url, 3000).then((j) => ({
+  const p = getJSON(url, 3000, undefined, urgent).then((j) => ({
     suggestion: j.query?.searchinfo?.suggestion || null,
     pages: (j.query?.pages || []).sort((a, b) => a.index - b.index).filter((pg) => pg.pageprops?.wikibase_item).map((pg) => ({
       id: pg.pageprops.wikibase_item,
@@ -148,7 +173,7 @@ function pageNamed(pg, names) {
     const b = typoBudget(k.length);
     const hit = keys.find((x) => x === k || typoDistance(k, x, b) <= b);
     if (hit) return n;
-    if (k.length >= 4 && titleWords.length > 1 && titleWords[titleWords.length - 1] === k) return n; // "Monet" → Claude Monet
+    if (k.length >= 4 && titleWords.length > 1 && foldWord(titleWords[titleWords.length - 1]) === k) return n; // "Monet" → Claude Monet
   }
   return null;
 }
@@ -159,8 +184,8 @@ function pageNamed(pg, names) {
  */
 async function wikiCandidates(typed, context, lean = false) {
   const [plain, withCtx] = await Promise.all([
-    lean && context ? null : wikiSearchPages(typed, 5).catch(() => null),
-    context ? wikiSearchPages(`${typed} ${context}`, 6).catch(() => null) : null,
+    lean && context ? null : wikiSearchPages(typed, 5, lean).catch(() => null),
+    context ? wikiSearchPages(`${typed} ${context}`, 6, lean).catch(() => null) : null,
   ]);
   const names = [typed];
   const ctxKey = context ? normalize(context) : '';
@@ -171,7 +196,7 @@ async function wikiCandidates(typed, context, lean = false) {
     if (n && answerKey(n) !== answerKey(typed) && !names.some((x) => answerKey(x) === answerKey(n))) names.push(n);
   }
   let extra = null;
-  if (names.length > 1) extra = await wikiSearchPages(names[1], 4).catch(() => null);
+  if (names.length > 1 && !FRUGAL) extra = await wikiSearchPages(names[1], 4).catch(() => null);
   const out = new Map();
   for (const res of [withCtx, plain, extra]) {
     for (const pg of res?.pages || []) {
@@ -278,8 +303,8 @@ function nameMatch(c, names, clsWords, strict = false) {
       if (k === tk || (!strict && typoDistance(tk, k, b) <= b)) return form;
     }
     const words = wordList(c.label);
-    if (tk.length >= 4 && words.length > 1 && words[words.length - 1] === tk) return c.label; // "Monet" → Claude Monet
-    if (words.length > 1 && words[0] === tk && words.slice(1).every((x) => clsWords.has(x) || ['cheese', 'dog', 'cat', 'tree', 'plant', 'bird', 'fish'].includes(x))) return c.label;
+    if (tk.length >= 4 && words.length > 1 && foldWord(words[words.length - 1]) === tk) return c.label; // "Monet" → Claude Monet
+    if (words.length > 1 && foldWord(words[0]) === tk && words.slice(1).every((x) => clsWords.has(x) || ['cheese', 'dog', 'cat', 'tree', 'plant', 'bird', 'fish'].includes(x))) return c.label;
   }
   return null;
 }
@@ -295,9 +320,10 @@ async function exactNames(names, limit = 12, strict = false) {
 
 /** Just Wikidata's search API (fails fast while it's rate-limiting us). */
 function apiSearch(text, limit = 20) {
+  if (FRUGAL) return Promise.resolve([]); // the same search runs through the query service (mwEntitySearch)
   if (cooling(API)) return Promise.reject(new Error('rate-limited'));
   const url = `${API}?action=wbsearchentities&format=json&language=en&uselang=en&type=item&limit=${limit}&search=${encodeURIComponent(cleanText(text, 90))}`;
-  return getJSON(url, 2000).then((j) => (j.search || []).map((x) => ({ id: x.id, label: x.label || '', description: x.description || '', matched: x.match?.text || x.label || '' })));
+  return getJSON(url, 2000, undefined, true).then((j) => (j.search || []).map((x) => ({ id: x.id, label: x.label || '', description: x.description || '', matched: x.match?.text || x.label || '' })));
 }
 
 /**
@@ -308,12 +334,12 @@ async function search(text, limit = 7) {
   const key = normalize(text) + ':' + limit;
   if (searchCache.has(key)) return searchCache.get(key);
   const url = `${API}?action=wbsearchentities&format=json&language=en&uselang=en&type=item&limit=${limit}&search=${encodeURIComponent(cleanText(text, 90))}`;
-  const api = getJSON(url, 2500).then((j) => (j.search || []).map((s) => ({ id: s.id, label: s.label || '', description: s.description || '', matched: s.match?.text || s.label || '' })));
+  const api = FRUGAL ? Promise.reject(new Error('saving requests')) : getJSON(url, 2500).then((j) => (j.search || []).map((s) => ({ id: s.id, label: s.label || '', description: s.description || '', matched: s.match?.text || s.label || '' })));
   const nonEmpty = (pr) => pr.then((r) => (r.length ? r : Promise.reject(new Error('empty'))));
   // the API (aliases, ~0.2s) usually wins; the label index and Wikipedia cover rate limits / outages
-  const later = (ms) => new Promise((r) => setTimeout(r, cooling(API) ? 0 : ms));
-  const viaWiki = later(300).then(() => (cooling(WP_API) ? [] : wikiCandidates(cleanText(text, 90), '')));
-  const viaServer = later(250).then(() => mwEntitySearch([text], limit)).then((cs) => cs.map((c) => ({ id: c.id, label: c.label, description: c.description, matched: [c.label, ...c.aliases].find((a) => answerKey(a) === answerKey(text)) || c.label })));
+  const later = (ms) => new Promise((r) => setTimeout(r, FRUGAL || cooling(API) ? Math.max(0, ms - 250) * 4 : ms)); // server-side search first, exact labels 0.4s later
+  const viaWiki = later(300).then(() => (FRUGAL || cooling(WP_API) ? [] : wikiCandidates(cleanText(text, 90), '')));
+  const viaServer = later(250).then(() => mwEntitySearch([text], limit)).then((cs) => cs.map((c) => ({ id: c.id, label: c.label, description: c.description, sl: c.sl, matched: [c.label, ...c.aliases].find((a) => answerKey(a) === answerKey(text)) || c.label })));
   const p = Promise.any([nonEmpty(api), nonEmpty(later(350).then(() => labelLookup(text, limit))), nonEmpty(viaServer), nonEmpty(viaWiki)]).catch(() => []);
   searchCache.set(key, p);
   p.then((r) => { if (!r.length) searchCache.delete(key); }, () => searchCache.delete(key));
@@ -323,7 +349,11 @@ async function search(text, limit = 7) {
 
 // #GEAR# marks a property path the official service should walk from the (bound) item upward — QLever needs no hint
 const forEngine = (ep, query) => query.replace(/#GEAR#/g, ep === WDQS ? 'hint:Prior hint:gearing "forward" .' : '');
-const sparqlOn = (ep, query, ms) => getJSON(`${ep}?format=json&query=${encodeURIComponent(PFX + forEngine(ep, query))}`, ms, 'application/sparql-results+json').then((j) => j.results?.bindings || []);
+/** Ask one engine. A question about hundreds of items is too long for a web address (414), so it's posted instead. */
+function sparqlOn(ep, query, ms) {
+  const q = `query=${encodeURIComponent(PFX + forEngine(ep, query))}`, accept = 'application/sparql-results+json';
+  return (q.length > 4000 ? getJSON(ep, ms, accept, false, q) : getJSON(`${ep}?format=json&${q}`, ms, accept)).then((j) => j.results?.bindings || []);
+}
 
 /** Bounded queries: ask both engines at once and take the first good answer. */
 function sparqlRace(query, ms) {
@@ -372,8 +402,7 @@ async function sparql(query, { ms = 9000, prefer = 'qlever' } = {}) {
   let lastErr;
   for (const ep of order) {
     try {
-      const j = await getJSON(`${ep}?format=json&query=${encodeURIComponent(PFX + forEngine(ep, query))}`, ms, 'application/sparql-results+json');
-      return j.results?.bindings || [];
+      return await sparqlOn(ep, query, ms);
     } catch (err) { lastErr = err; }
   }
   throw lastErr || new Error('Wikidata unreachable');
@@ -391,7 +420,7 @@ function corePhrase(prompt) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-const BAD_CLASS_DESC = /family name|given name|surname|disambiguation|wikimedia|scholarly article|album by|single by|song by|episode|human settlement|city in|town in|village in|district|commune|band\b|musical group|video game|television series|film by|\d{4} film|journal|magazine|company|brand of|software/i;
+const BAD_CLASS_DESC = /family name|given name|surname|disambiguation|wikimedia|scholarly article|album by|single by|song by|episode|human settlement|city in|town in|village in|district|commune|band\b|musical group|video game|television series|film by|\d{4} film|journal|magazine|company|brand of|software|\bfilm$|\bsong\b|application|\(\d{4}|\b(cricketer|footballer|musician|producer|singer|politician|actor|actress|rapper)\b/i;
 const OCCUPATION_DESC = /\b(person|people|someone|one|individual|artist|practitioner)\s+who\b|\boccupation\b|\bprofession\b|\bprofessional\b|\bspecialist\b/i;
 // taxonomy: "Name a dinosaur" means genera/species *descended from* the clade (and not birds!)
 const TAXON_DESC = /\b(clade|genus|species|family|order|class|suborder|superfamily|infraorder|infraclass|subclass|superorder|phylum|subfamily|tribe|taxon)\b.*\bof\b|\btaxon\b/i;
@@ -404,14 +433,18 @@ async function classCandidates(phrase) {
   if (!want) return [];
   const res = await search(phrase, 8);
   // a Wikipedia redirect ("painter" → Painting) is not the class itself: only exact titles count from Wikipedia
-  return res.filter((r) => (answerKey(r.label) === want || (!r.wiki && answerKey(r.matched) === want)) && !BAD_CLASS_DESC.test(r.description)).slice(0, 3);
+  const fit = res.filter((r) => (answerKey(r.label) === want || (!r.wiki && answerKey(r.matched) === want)) && !BAD_CLASS_DESC.test(r.description));
+  // a namesake hardly anyone has written about isn't what the question means
+  const top = Math.max(0, ...fit.map((r) => r.sl || 0));
+  return fit.filter((r) => !r.sl || r.sl >= top * 0.2).sort((a, b) => (b.sl || 0) - (a.sl || 0)).slice(0, 2);
 }
 
 async function entityFor(phrase) {
   const p = phrase.replace(/^the\s+/i, '');
   const want = answerKey(p);
   const res = await search(p, 5);
-  return res.find((r) => answerKey(r.label) === want || answerKey(r.matched) === want) || null;
+  // "Africa" is the continent, not the song: the best-known holder of the name
+  return res.filter((r) => answerKey(r.label) === want || answerKey(r.matched) === want).sort((a, b) => (b.sl || 0) - (a.sl || 0))[0] || null;
 }
 
 const toPlan = (c, ent) => ({ cls: c, ent, occupation: OCCUPATION_DESC.test(c.description), taxon: !OCCUPATION_DESC.test(c.description) && TAXON_DESC.test(c.description) });
@@ -437,8 +470,15 @@ function plan(prompt) {
     if (m) readings.push([m[1], m[2]]);
     const words = phrase.split(' ');
     for (let i = words.length - 1; i >= 1; i--) readings.push([words.slice(i).join(' '), words.slice(0, i).join(' ')]);
-    const results = await Promise.all(readings.slice(0, 5).map(([c, e]) => asClass(c, e).catch(() => [])));
-    for (const r of results) if (r.length) return r;
+    const tries = [asClass(...readings[0]).catch(() => [])];
+    // the whole phrase usually settles it; the other readings start only if it hasn't within a moment
+    const quick = await Promise.race([tries[0], new Promise((r) => setTimeout(() => r(null), 450))]);
+    if (quick?.length) return quick;
+    for (const [c, e] of readings.slice(1, 4)) tries.push(asClass(c, e).catch(() => []));
+    // in order of preference, but a slow reading that will probably fail doesn't hold up one that has already fit
+    const slow = new Promise((r) => setTimeout(r, 1300));
+    for (const t of tries) { const r = await Promise.race([t, slow.then(() => [])]); if (r.length) return r; }
+    for (const t of tries) { const r = await t; if (r.length) return r; }
     return [];
   })();
   planCache.set(key, p);
@@ -676,6 +716,7 @@ function retier(category, p, full) {
       }
       if (tier === 'kindling') tier = 'trailhead';
     }
+    if (category.addFloor && TIER_BY_KEY[tier].rank < TIER_BY_KEY[category.addFloor].rank) tier = category.addFloor;
     const before = category.size;
     const e = category.add([it.name, ...it.alt].join('|'), tier);
     if (e) ctx.entryOf.set(it.id, e);
@@ -719,84 +760,27 @@ async function commonNameItems(p) {
   return groupRows(rows).filter((it) => descFits(it.d, p.cls.label)).map((it) => ({ ...it, common: true }));
 }
 
-/** Monthly English-Wikipedia readers for up to 50 titles (one request). Map title → views/month. */
-async function pageviews(titles) {
-  const out = new Map();
-  if (!titles.length) return out;
-  const j = await getJSON(`${WP_API}?action=query&format=json&formatversion=2&prop=pageviews&pvipdays=60&redirects=1&titles=${encodeURIComponent(titles.slice(0, 50).join('|'))}`, 5000);
-  const back = new Map();
-  for (const x of [...(j.query?.normalized || []), ...(j.query?.redirects || [])]) back.set(x.to, back.get(x.from) || x.from);
-  for (const pg of j.query?.pages || []) {
-    if (!pg.pageviews) continue;
-    const vals = Object.values(pg.pageviews).filter((v) => Number.isFinite(v));
-    if (!vals.length) continue;
-    const perMonth = (vals.reduce((a, b) => a + b, 0) / vals.length) * 30;
-    out.set(back.get(pg.title) || pg.title, perMonth);
-  }
-  return out;
-}
-
-/** A fun-fact note for the Golden Antler: Wikipedia's first sentence (+ how few people read it). */
-async function describe(id, title, perMonth) {
-  let first = '';
-  try {
-    let t = title;
-    if (!t) {
-      const j = await getJSON(`${API}?action=wbgetentities&format=json&props=sitelinks&sitefilter=enwiki&ids=${id}`, 3000);
-      t = j.entities?.[id]?.sitelinks?.enwiki?.title;
-    }
-    if (t) {
-      const s = await getJSON(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(t.replace(/ /g, '_'))}`, 3000);
-      first = (s.extract || '').split(/(?<=[.!?])\s+(?=[A-Z])/)[0] || '';
-    }
-  } catch { /* fall through */ }
-  const readers = Number.isFinite(perMonth) ? (perMonth < 1 ? 'Hardly anyone reads its Wikipedia page.' : `Only ~${Math.max(1, Math.round(perMonth))} people a month read its Wikipedia page.`) : 'So niche that hardly any encyclopedia covers it.';
-  if (!first) return readers;
-  if (first.length > 196 - readers.length) first = first.slice(0, 194 - readers.length).replace(/\s+\S*$/, '') + '…';
-  return `${first} ${readers}`;
-}
-
-/**
- * Golden Antler: the NICHEST member that's still verifiable — it must have an English Wikipedia
- * article; fewest Wikipedia editions wins, ties go to the fewest monthly readers.
- */
-async function chooseGolden(category, p) {
+/** The Golden Antler when Claude isn't choosing it: a guessable step off the beaten path, with a good story. */
+async function chooseGolden(category) {
   const ctx = category._wd;
-  if (!ctx || ctx.items.size < 8) return false;
-  const floor = ctx.items.size > 80 ? 2 : 1;
-  const pool = [...ctx.items.values()].filter((it) => it.title && it.sl >= floor && !it.grouping && !it.common && ctx.entryOf.has(it.id))
-    .filter((it) => { const e = ctx.entryOf.get(it.id); return !category.isClaimed?.(e) && e.tier !== 'kindling' && e.tier !== 'trailhead'; })
-    .sort((a, b) => a.sl - b.sl);
-  if (!pool.length) return false;
-  const lowest = pool[0].sl;
-  if (lowest + 1 >= category.goldenScore) return false; // nothing nicher than the current antler
-  let band = pool.filter((it) => it.sl === lowest);
-  if (band.length > 50) band = band.sort(() => Math.random() - 0.5).slice(0, 50);
-  const views = await pageviews(band.map((it) => it.title)).catch(() => new Map());
-  let best = null, bestViews = Infinity;
-  for (const it of band) {
-    const v = views.get(it.title);
-    if (v == null) continue;
-    if (v < bestViews) { best = it; bestViews = v; }
-  }
-  if (!best) best = band[Math.floor(Math.random() * band.length)];
-  const score = best.sl + (Number.isFinite(bestViews) ? Math.min(bestViews, 999999) / 1e6 : 0.5);
-  const e = ctx.entryOf.get(best.id);
-  if (!e || !(score < category.goldenScore)) return false;
-  const moved = category.offerGolden(e, score);
+  if (!ctx || ctx.items.size < 6 || category.goldenEntry()) return false;
+  const items = [...ctx.items.values()].filter((it) => it.title && !it.grouping && !it.common && ctx.entryOf.has(it.id) && !looksLatin(tidyTitle(it.title)) && it.title.length <= 50)
+    .map((it) => ({ id: it.id, title: it.title, fame: it.sl, entry: ctx.entryOf.get(it.id) }))
+    .filter((x) => !x.entry.removed && !category.isClaimed?.(x.entry))
+    .map((x) => ({ ...x, tier: x.entry.tier }));
+  const found = await golden.pickStory(golden.band(items, { min: 3 }));
+  if (!found) return false;
+  const e = found.pick.entry;
+  if (!category.offerGolden(e, 'auto', found.fact)) return false;
   // the jackpot reads best under its encyclopedia name ("Arkansas Traveler", not "Traveller")
-  const T = tidyTitle(best.title);
+  const T = tidyTitle(found.pick.title);
   const owner = T && category.index.get(answerKey(T));
-  if (category.goldenEntry() === e && T && T !== e.name && !looksLatin(T) && T.length <= 60 && (!owner || owner === e)) {
+  if (T && T !== e.name && (!owner || owner === e)) {
     category.addAlias(e, T);
     e.aliases = [e.name, ...e.aliases.filter((a) => a !== T)].slice(0, 12);
     e.name = T;
   }
-  if (category.goldenEntry() === e) {
-    best.golden = true;
-    describe(best.id, best.title, bestViews).then((d) => { if (d && category.goldenEntry() === e) e.note = cleanText(d, 200); }).catch(() => {});
-  }
-  return moved;
+  return true;
 }
 
 /**
@@ -804,10 +788,11 @@ async function chooseGolden(category, p) {
  * Returns { category, ready, done, abort, how } like the AI generator.
  * `into` lets the AI generator / a curated list merge Wikidata answers into its own live category.
  * `goldenOwner`: whether Wikidata picks the Golden Antler (default: only for its own categories).
+ * `vet(items)`: a last check that this is the right sense of the word before anything is added.
  */
-function generate(prompt, { into = null, onProgress, minItems = 12, hint = null, goldenOwner } = {}) {
+function generate(prompt, { into = null, onProgress, minItems = 12, hint = null, goldenOwner, vet = null } = {}) {
   const owner = goldenOwner ?? !into;
-  const category = into || new Category({ id: 'wd-' + Date.now().toString(36), prompt, source: 'wikidata', sourceLabel: 'Wikidata trail', generated: true, complete: false, goldenScale: 'sl' });
+  const category = into || new Category({ id: 'wd-' + Date.now().toString(36), prompt, source: 'wikidata', sourceLabel: 'Wikidata trail', generated: true, complete: false });
   let aborted = false;
   const active = () => !aborted && category.active !== false;
   const t0 = Date.now();
@@ -837,6 +822,7 @@ function generate(prompt, { into = null, onProgress, minItems = 12, hint = null,
       if (r.items.length >= (r.p.ent ? 5 : minItems)) best = r;
     }
     if (!best || aborted) throw new Error('Wikidata found too few answers');
+    if (vet && !(await vet(best.items))) throw new Error('Wikidata has a different sense of that word');
     const p = best.p;
     p.fullDone = !!best.fullDone || !!p.ent; // entity lists come back complete in one go
     p.popularCount = best.items.length;
@@ -846,7 +832,6 @@ function generate(prompt, { into = null, onProgress, minItems = 12, hint = null,
     ingest(category, best.items, p);
     retier(category, p, p.fullDone);
     category.searchLog = [`popular ${best.items.length} in ${Date.now() - t0}ms`];
-    if (owner && !category.goldenEntry()) chooseGolden(category, p).catch(() => {}); // the nichest so far, right away
     onProgress?.(category);
     return p;
   })();
@@ -882,16 +867,14 @@ function generate(prompt, { into = null, onProgress, minItems = 12, hint = null,
         return retier(category, p, true);
       }) : null,
     ]);
-    if (owner) await step('golden', async () => ((await chooseGolden(category, p)) ? 1 : 0));
+    if (owner) await step('golden', async () => ((await chooseGolden(category)) ? 1 : 0));
     // …and further down the fame ladder for huge classes, while campers are still on this trail
     for (let page = 1; page <= 2 && p.lastPageFull && active(); page++) {
       await step(`page ${page}`, async () => {
         const rows = await sparql(buildQuery(p, 'full', { offset: LIMIT * page }), { ms: 15000 });
         p.lastPageFull = rows.length >= LIMIT * 0.9;
         ingest(category, shape(groupRows(rows), p), p);
-        const n = retier(category, p, true);
-        if (owner) await chooseGolden(category, p);
-        return n;
+        return retier(category, p, true);
       });
     }
     if (owner) category.complete = true;
@@ -972,7 +955,7 @@ async function judgeRaw(wd, answer) {
     const sl = hit.c.sl || (await sitelinksOf(hit.c.id).catch(() => null));
     const verdict = { valid: true, canonical: looksLatin(label) && hit.form ? cap(hit.form) : label, names: [hit.c.label, hit.form].filter(Boolean), tier: tierFor(sl, wd.cut), sl: sl ?? undefined, how: 'class search' };
     // a respelling ("shakespear") doesn't count if what they typed is, word for word, someone famous
-    const respelled = answerKey(hit.form) !== tk && !wordList(hit.c.label).includes(tk);
+    const respelled = answerKey(hit.form) !== tk && !wordList(hit.c.label).map(foldWord).includes(tk);
     if (respelled) {
       const exact = await exactNames([typed]).catch(() => []);
       if (exact.some((c) => c.sl >= 30 && c.id !== hit.c.id)) throw new Error('not found');
@@ -1020,9 +1003,9 @@ async function judgeBroad(wd, typed, tk, clsWords, named, context, altP) {
     const b = typoBudget(tk.length);
     if (typoDistance(tk, mk, b) <= b || typoDistance(tk, lk, b) <= b) return true;
     const words = wordList(c.label);
-    if (tk.length >= 4 && words[words.length - 1] === tk) return true; // surname: "Monet" → Claude Monet
+    if (tk.length >= 4 && foldWord(words[words.length - 1]) === tk) return true; // surname: "Monet" → Claude Monet
     // "cheddar" → "Cheddar cheese": the extra words are just the category's own noun
-    return words.length > 1 && words[0] === tk && words.slice(1).every((x) => clsWords.has(x) || ['cheese', 'dog', 'cat', 'tree', 'plant', 'bird', 'fish'].includes(x));
+    return words.length > 1 && foldWord(words[0]) === tk && words.slice(1).every((x) => clsWords.has(x) || ['cheese', 'dog', 'cat', 'tree', 'plant', 'bird', 'fish'].includes(x));
   });
   const seen = new Set();
   const cands = [...apiCands, ...serverCands, ...wikiFound].filter((c) => !seen.has(c.id) && seen.add(c.id)).slice(0, 25);
@@ -1093,7 +1076,27 @@ async function judgeBroad(wd, typed, tk, clsWords, named, context, altP) {
   });
 }
 
+/**
+ * Fame (Wikipedia language editions) and description for many English Wikipedia titles at once, through the query
+ * engines, so ranking a long list costs none of the per-minute Wikipedia allowance. Map title -> { sl, desc }.
+ */
+async function titleInfo(titles) {
+  const out = new Map();
+  // by article address, the way Wikidata stores it: looking articles up by name takes the query service many times longer
+  const PAGE = 'https://en.wikipedia.org/wiki/';
+  const address = (t) => PAGE + encodeURIComponent(t.replace(/ /g, '_')).replace(/%(3B|40|24|21|2A|28|29|2C|2F|7E|3A)/g, (m) => decodeURIComponent(m)).replace(/'/g, '%27');
+  const list = [...new Set(titles)].slice(0, 1500);
+  const chunks = [];
+  for (let i = 0; i < list.length; i += 500) chunks.push(list.slice(i, i + 500));
+  await Promise.all(chunks.map(async (c) => {
+    const byAddress = new Map(c.map((t) => [address(t), t]));
+    const rows = await sparql(`SELECT ?s ?sl ?d WHERE { VALUES ?s { ${[...byAddress.keys()].map((a) => `<${a}>`).join(' ')} } ?s schema:about ?i . ?i wikibase:sitelinks ?sl . OPTIONAL { ?i schema:description ?d . FILTER(LANG(?d) = "en") } }`, { ms: 8000, prefer: 'wdqs' }).catch(() => []);
+    for (const r of rows) { const t = byAddress.get(r.s?.value); if (t) out.set(t, { sl: +(r.sl?.value || 0), desc: r.d?.value || '' }); }
+  }));
+  return out;
+}
+
 /** Raw SPARQL rows (both engines, QLever first) — for the hunt's one-off lookups. */
 const sparqlRows = (query, ms = 9000) => sparql(query, { ms });
 
-module.exports = { generate, judge, plan, corePhrase, descFits, headWords, looksLatin, chooseName, pageviews, sparqlRows, useJudgeStore, wikiCandidates };
+module.exports = { generate, judge, plan, corePhrase, descFits, headWords, looksLatin, chooseName, titleInfo, sparqlRows, useJudgeStore, wikiCandidates };

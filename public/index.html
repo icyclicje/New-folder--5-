@@ -3,22 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Mivimoose Party</title>
-  <meta name="description" content="A fast-paced campfire elimination word game for 2–8 campers. Pass the inflating moose by naming answers before it poofs!">
-  <meta name="theme-color" content="#0b0b1e">
+  <title>New Folder 5</title>
+  <meta name="description" content="A campfire word game for 2–8 campers. Name something on the trail sign before the moose goes POOF!">
+  <meta name="theme-color" content="#0b2433">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,500..800,0..100,0..1&family=Manrope:wght@500..800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=National+Park:wght@400..800&family=Patrick+Hand&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css">
 </head>
-<body>
-  <div id="bg" class="bg" aria-hidden="true"></div>
-  <div id="stars" class="stars" aria-hidden="true"></div>
-  <div id="fireflies" class="fireflies" aria-hidden="true"></div>
+<body data-screen="home">
+  <!-- the view from camp: one clipped box, so nothing in it can widen the page -->
+  <div class="backdrop" aria-hidden="true">
+    <div id="bg" class="bg"></div>
+    <div id="stars" class="stars"></div>
+    <div class="aurora"><i></i><i></i><i></i></div>
+    <div id="edge-l" class="edge-pines left"></div>
+    <div id="edge-r" class="edge-pines right"></div>
+    <div id="grass" class="grass"></div>
+    <div id="fireflies" class="fireflies"></div>
+    <div id="lights" class="lights"></div>
+  </div>
 
   <header class="topbar">
-    <button class="brand" id="brand-home" title="Back to the trailhead"><span class="brand-mark" id="brand-mark" aria-hidden="true"></span><span class="brand-name">Mivimoose <em>Party</em></span></button>
+    <button class="brand" id="brand-home" title="Back to the trailhead"><span class="brand-mark" id="brand-mark" aria-hidden="true"></span><span class="brand-name">New Folder 5</span></button>
     <div class="topbar-right">
       <button class="chip-btn" id="btn-profile-chip" title="Trading Post"></button>
       <button class="icon-btn" id="btn-ambient" title="Toggle campfire ambience" aria-label="Toggle campfire ambience"><svg class="ic" aria-hidden="true"><use href="#i-night"/></svg></button>
@@ -29,59 +37,66 @@
   <main id="app">
     <!-- ================= HOME ================= -->
     <section id="screen-home" class="screen active">
-      <div class="hero">
-        <div class="hero-copy">
-          <span class="eyebrow"><svg class="ic" aria-hidden="true"><use href="#i-fire"/></svg> Campfire word party · 2–8 campers</span>
-          <h1>Mivimoose <span>Party</span></h1>
-          <p class="tagline">Pass the puffing moose around the fire. Name something on the trail sign before it goes <b>POOF!</b></p>
-        </div>
-        <div class="hero-art" aria-hidden="true">
-          <div class="hero-glow"></div>
-          <div class="hero-emblem" id="hero-emblem"></div>
-          <div class="hero-moose" id="hero-moose"></div>
-        </div>
-      </div>
-
-      <div class="home-grid">
-        <div class="panel play-panel">
-          <h3 class="panel-title">Play</h3>
-          <button class="action action-fire" id="btn-quick"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-boot"/></svg></span><span class="a-text"><b>Quick Trek</b><small>Ranked · up to 8 campers · Krillion dailies</small></span><span class="a-go" aria-hidden="true"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-          <button class="action action-moss" id="btn-duel"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-swords"/></svg></span><span class="a-text"><b>Quick 1v1 Duel</b><small>Ranked · one question bank · clear it all and it's a tie</small></span><span class="a-go" aria-hidden="true"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-          <button class="action action-sky" id="btn-create"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-tent"/></svg></span><span class="a-text"><b>Pitch a Campsite</b><small>Custom game · your rules · room code</small></span><span class="a-go" aria-hidden="true"><svg class="ic"><use href="#i-chevron"/></svg></span></button>
-          <div class="join-row">
+      <div class="home">
+        <div class="signpost">
+          <div class="post" aria-hidden="true"></div>
+          <div class="rack" id="home-rack" aria-hidden="true"></div>
+          <div class="wordmark plank-board">
+            <h1>New Folder <b>5</b></h1>
+            <p class="tagline">Name something on the trail sign before the moose goes <b>POOF!</b></p>
+          </div>
+          <button class="plank plank-fire" id="btn-quick"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-boot"/></svg></span><span class="a-text"><b>Quick Trek</b><small>Ranked, up to 8 campers</small></span></button>
+          <button class="plank plank-moss" id="btn-duel"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-swords"/></svg></span><span class="a-text"><b>1v1 Duel</b><small>Ranked, one category, no mercy</small></span></button>
+          <button class="plank plank-lake" id="btn-create"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-tent"/></svg></span><span class="a-text"><b>Pitch a Campsite</b><small>Your rules, your friends</small></span></button>
+          <div class="join-row plank-board">
+            <label for="join-code">Got a trail code?</label>
             <input id="join-code" maxlength="4" autocomplete="off" spellcheck="false" placeholder="CODE" aria-label="Campsite code">
-            <button class="btn btn-wood" id="btn-join">Hike in</button>
-          </div>
-          <div class="public-rooms">
-            <h4><svg class="ic" aria-hidden="true"><use href="#i-fire"/></svg> Open campfires</h4>
-            <ul id="public-rooms"><li class="muted">Looking for smoke on the horizon…</li></ul>
+            <button class="btn btn-fire" id="btn-join">Hike in</button>
           </div>
         </div>
 
-        <div class="panel name-panel">
-          <h3 class="panel-title">Your camper</h3>
-          <button class="avatar-big" id="home-avatar" title="Visit the Trading Post"></button>
-          <label class="field">
-            <span>Trail name</span>
-            <input id="name-input" maxlength="18" autocomplete="off" spellcheck="false" placeholder="Name your camper">
-          </label>
-          <div class="rank-line" id="home-rank"></div>
-          <button class="btn btn-moss" id="btn-trading-post"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-canoe"/></svg> Trading Post</span></button>
+        <div class="home-cards">
+          <div class="paper id-card">
+            <span class="tape" aria-hidden="true"></span>
+            <h2 class="panel-title">Camper ID</h2>
+            <div class="id-body">
+              <button class="avatar-big" id="home-avatar" title="Visit the Trading Post"></button>
+              <div class="id-lines">
+                <label class="field"><span>Trail name</span><input id="name-input" maxlength="18" autocomplete="off" spellcheck="false" placeholder="Name your camper"></label>
+                <div class="rank-line" id="home-rank"></div>
+              </div>
+            </div>
+            <button class="btn btn-wood" id="btn-trading-post"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-canoe"/></svg> Trading Post</span></button>
+          </div>
+          <div class="corkboard">
+            <div class="pins">
+              <button class="paper pin-note n1" id="btn-guide"><i class="pin"></i><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></span><b>Field Guide</b><small>Make your own question packs</small></button>
+              <button class="paper pin-note n2" id="btn-leaderboard"><i class="pin"></i><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg></span><b>Antler Rack</b><small>Top ranked campers</small></button>
+              <button class="paper pin-note n3" id="btn-howto"><i class="pin"></i><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-compass"/></svg></span><b>How to Play</b><small>Tiers, modes, points</small></button>
+            </div>
+            <div class="paper public-rooms">
+              <h3><svg class="ic" aria-hidden="true"><use href="#i-fire"/></svg> Open campfires</h3>
+              <ul id="public-rooms"><li class="muted">Looking for smoke on the horizon…</li></ul>
+            </div>
+          </div>
         </div>
 
-        <div class="panel side-panel">
-          <h3 class="panel-title">Around camp</h3>
-          <button class="list-btn" id="btn-guide"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg></span><span class="a-text"><b>My Field Guide</b><small>Custom questions · AI topic banks</small></span></button>
-          <button class="list-btn" id="btn-leaderboard"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg></span><span class="a-text"><b>Lodge Leaderboard</b><small>Top ranked campers</small></span></button>
-          <button class="list-btn" id="btn-howto"><span class="a-icon"><svg class="ic" aria-hidden="true"><use href="#i-compass"/></svg></span><span class="a-text"><b>How to Play</b><small>Tiers, modes and gimmicks</small></span></button>
-          <div class="trail-status" id="trail-status">Unrolling the trail map…</div>
+        <div class="home-scene" aria-hidden="true">
+          <div class="scene-glow"></div>
+          <div class="scene-tent" id="scene-tent"></div>
+          <div class="scene-fire" id="scene-fire"></div>
+          <div class="scene-me" id="scene-me"></div>
+          <div class="hero-moose moose" id="hero-moose"></div>
+          <div class="scene-crossing" id="scene-crossing"></div>
         </div>
       </div>
+      <div class="trail-status" id="trail-status">Unrolling the trail map…</div>
     </section>
 
     <!-- ================= LOBBY ================= -->
     <section id="screen-lobby" class="screen">
-      <div class="lobby-head panel">
+      <div class="lobby-head plank-board">
+        <div class="rack" id="lobby-rack" aria-hidden="true"></div>
         <div class="lobby-title">
           <h2 id="lobby-name">Campsite</h2>
           <span class="badge" id="lobby-kind">Custom</span>
@@ -95,22 +110,24 @@
         <button class="btn btn-ghost" id="btn-leave-lobby"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-backpack"/></svg> Pack up</span></button>
       </div>
       <div class="lobby-grid">
-        <div class="panel lobby-players">
-          <h3 class="panel-title">Campers <span id="lobby-count"></span></h3>
+        <div class="lobby-left">
           <div class="mini-camp" id="mini-camp"></div>
-          <ul id="lobby-player-list" class="player-list"></ul>
-          <div class="bot-row" id="bot-row">
-            <span>Invite a critter bot</span>
-            <div class="bot-btns">
-              <button class="btn btn-small btn-wood" data-bot="cub"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-paw"/></svg> Cub</span></button>
-              <button class="btn btn-small btn-wood" data-bot="ranger"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-paw"/></svg> Ranger</span></button>
-              <button class="btn btn-small btn-wood" data-bot="legend"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-paw"/></svg> Legend</span></button>
-              <button class="btn btn-small btn-ghost" data-bot="remove">Shoo one</button>
+          <div class="paper lobby-players">
+            <h3 class="panel-title">Campers <span id="lobby-count"></span></h3>
+            <ul id="lobby-player-list" class="player-list"></ul>
+            <div class="bot-row" id="bot-row">
+              <span>Invite a critter bot</span>
+              <div class="bot-btns">
+                <button class="btn btn-small btn-wood" data-bot="cub"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-paw"/></svg> Cub</span></button>
+                <button class="btn btn-small btn-wood" data-bot="ranger"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-paw"/></svg> Ranger</span></button>
+                <button class="btn btn-small btn-wood" data-bot="legend"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-paw"/></svg> Legend</span></button>
+                <button class="btn btn-small btn-ghost" data-bot="remove">Shoo one</button>
+              </div>
             </div>
           </div>
         </div>
-        <div class="panel lobby-settings" id="lobby-settings"></div>
-        <div class="panel chat-dock" id="lobby-chat-dock"></div>
+        <div class="paper map-paper lobby-settings" id="lobby-settings"></div>
+        <div class="radio" id="lobby-chat-dock"></div>
       </div>
       <div class="lobby-foot">
         <div id="lobby-status" class="lobby-status"></div>
@@ -123,6 +140,8 @@
       <div class="game-wrap">
         <div class="stage" id="stage">
           <div class="trail-sign" id="trail-sign">
+            <i class="rope" aria-hidden="true"></i><i class="rope r" aria-hidden="true"></i>
+            <div class="rack" id="sign-rack" aria-hidden="true"></div>
             <div class="sign-board">
               <div class="sign-src" id="cat-src"></div>
               <div class="sign-prompt" id="cat-prompt" data-noicon>Gathering firewood…</div>
@@ -131,14 +150,19 @@
           </div>
           <div class="hud" id="hud"></div>
           <div class="arena" id="arena">
-            <div class="clearing"></div>
-            <svg class="trail-ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><ellipse cx="50" cy="57" rx="40" ry="30"/></svg>
+            <div class="camp-tent ct1" id="camp-tent-1" aria-hidden="true"></div>
+            <div class="camp-tent ct2" id="camp-tent-2" aria-hidden="true"></div>
+            <div class="clearing" aria-hidden="true"></div>
+            <div class="gear g1" id="gear-1" aria-hidden="true"></div>
+            <div class="gear g2" id="gear-2" aria-hidden="true"></div>
+            <div class="tracks" id="tracks" aria-hidden="true"></div>
             <div class="fire-glow"></div>
             <div class="campfire" id="campfire"></div>
             <div class="seats" id="seats"></div>
             <div class="moose" id="moose">
               <div class="moose-inner" id="moose-inner"></div>
               <div class="moose-timer" id="moose-timer"></div>
+              <div class="moose-say" id="moose-say" aria-hidden="true"></div>
             </div>
             <div class="fx" id="fx"></div>
           </div>
@@ -148,21 +172,21 @@
             <div class="answer-wrap">
               <div class="answer-hint" id="answer-hint" aria-live="polite"></div>
               <form id="answer-form" autocomplete="off">
-                <input id="answer-input" maxlength="48" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Pre-type your answer… the moose is coming">
+                <input id="answer-input" maxlength="48" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Your answer" placeholder="Pre-type your answer… the moose is coming">
                 <button class="btn btn-fire" type="submit" id="answer-send"><span class="btn-row">Toss it <svg class="ic" aria-hidden="true"><use href="#i-enter"/></svg></span></button>
               </form>
             </div>
           </div>
         </div>
-        <aside class="sidebar" id="sidebar">
+        <aside class="sidebar radio" id="sidebar">
           <button class="sidebar-toggle" id="sidebar-toggle" aria-label="Close radio">Radio</button>
           <div class="tabs">
             <button class="tab active" data-tab="chat"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg> Ranger Radio</button>
             <button class="tab" data-tab="log"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg> Trail Log</button>
           </div>
           <div class="tab-body active" id="tab-chat"><div class="chat-dock" id="game-chat-dock"></div></div>
-          <div class="tab-body" id="tab-log"><ol class="trail-log" id="trail-log"></ol></div>
-          <div class="sidebar-foot hidden" id="sidebar-foot"><button class="btn btn-small btn-ghost" id="btn-endgame" title="End the game now — standings by lives, then points"><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-night"/></svg> End game</span></button></div>
+          <div class="tab-body" id="tab-log"><ol class="trail-log paper" id="trail-log"></ol></div>
+          <div class="sidebar-foot hidden" id="sidebar-foot"><button class="btn btn-small btn-ghost" id="btn-endgame" title="End the game now. Standings go by lives, then points."><span class="btn-row"><svg class="ic" aria-hidden="true"><use href="#i-night"/></svg> End game</span></button></div>
         </aside>
       </div>
     </section>
@@ -170,10 +194,10 @@
 
   <!-- chat widget (re-parented between lobby and game) -->
   <div class="chat" id="chat">
-    <div class="chat-head"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg> Ranger Radio</div>
+    <div class="chat-head"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg> Ranger Radio<span class="grille" aria-hidden="true"></span></div>
     <ul class="chat-list" id="chat-list"></ul>
     <form class="chat-form" id="chat-form" autocomplete="off">
-      <input id="chat-input" maxlength="200" placeholder="Radio the campsite…" autocomplete="off">
+      <input id="chat-input" maxlength="200" placeholder="Radio the campsite…" aria-label="Chat message" autocomplete="off">
       <button class="btn btn-small btn-moss" type="submit">Send</button>
     </form>
   </div>

@@ -15,7 +15,7 @@ const { decodeEntities, stripTags, answerKey, shuffle, cleanText } = require('./
 
 const BASE = (process.env.KRILLION_BASE || 'https://wordanswer.today').replace(/\/$/, '');
 const FIRST_DAY = process.env.KRILLION_FIRST_DAY || '2026-07-16'; // Dive #1
-const UA = 'MivimooseParty/1.0 (campfire party game; caches each day once)';
+const UA = 'NewFolder5/1.0 (campfire party game; caches each day once)';
 const TIER_RANK = { kindling: 0, trailhead: 1, backcountry: 2, deepwoods: 3, golden: 4 };
 // Older dailies had a sixth "Too Clever" trap tier (15 pts) — fold it into Kindling.
 const TIER_MAP = { ...KRILLION_TIER_MAP, tooclever: 'kindling' };

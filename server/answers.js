@@ -1,6 +1,6 @@
 'use strict';
 const { TIER_BY_KEY } = require('./config');
-const { answerKey, wordList, squashKey, phoneticKey, typoDistance, typoBudget, cleanText } = require('./util');
+const { answerKey, keyOf, wordList, squashKey, phoneticKey, typoDistance, typoBudget, cleanText } = require('./util');
 
 const SOUND_GROUPS = ['ckqsxz', 'fpv', 'jg', 'wvu', 'aeiouy'];
 const PEOPLE_RE = /\b(person|people|composer|actor|actress|singer|artist|player|author|writer|poet|president|scientist|character|celebrit|chef|athlete|rapper|painter|director|musician|comedian|youtuber|villain|hero|wrestler|coach|philosopher|inventor|explorer|astronaut|leader|monarch|emperor|pope|footballer|quarterback|pitcher|golfer|tennis player|driver|model|designer|architect|novelist|playwright|dancer|drummer|guitarist|band member|beatle|host|presenter|anchor|journalist|politician|senator|prime minister|general|saint|god|goddess|deity)/i;
@@ -8,6 +8,7 @@ const addTo = (map, k, e) => { if (!k) return; let s = map.get(k); if (!s) map.s
 // words too generic to identify an answer on their own
 const GENERIC_WORDS = new Set('and the of a an in on at to for new old big little great grand royal saint mount river lake island city state national park street road house club team band movie film song show game book war world day night king queen man woman boy girl black white red blue green gold golden silver dog cat bird fish tree flower cheese pasta sauce breed'.split(' '));
 
+const GOLDEN_RANK = { auto: 1, claude: 2, curated: 3 };
 const TIER_KEYS = ['kindling', 'trailhead', 'backcountry', 'deepwoods', 'golden'];
 // prompt words that never describe the answer itself
 const PROMPT_STOP = new Set('name a an the of in on at to for from with by and or any some something someone somebody that which who you your can could would might type types kind kinds sort sorts famous popular one thing things word words often commonly typically well known real classic notable common other another'.split(' '));
@@ -30,6 +31,7 @@ class Category {
     this.generated = !!def.generated; // AI/fallback generated → AI judge may accept unlisted answers
     this.wd = def.wd || null; // Wikidata class info → free live judging of unlisted answers
     this.entries = [];
+    this._nextId = 0; // ids are never reused, even after answers are struck out
     this.index = new Map();
     this._keys = []; // [key, entry] for fuzzy search
     this.squash = new Map(); // doubled letters collapsed → Set(entry)
@@ -41,14 +43,11 @@ class Category {
     this.core = new Map(); // answer minus the category's own words: "cheddar" → Cheddar cheese
     this.catWords = categoryWords(this.prompt);
     this.complete = def.complete !== false; // false while still streaming in
-    // Golden Antler bookkeeping: lower score = nicher. Curated goldens (Krillion, handmade) are fixed (-Infinity).
-    this.goldenScore = Infinity;
-    this.goldenScale = def.goldenScale || null; // 'pct' (AI: % of people who'd know it) | 'sl' (Wikidata fame)
+    this.goldenBy = null; // who chose the Golden Antler: 'curated' (Krillion, handmade) | 'claude' | 'auto' (free sources)
     this.isClaimed = null; // set by the room while in play: (entry) => already answered?
-    this.onGoldenMove = null; // set by the room: (newEntry, oldEntry) => void
     if (def.golden) {
       const g = typeof def.golden === 'string' ? { answer: def.golden } : def.golden;
-      if (g && g.answer) this.add(g.answer, 'golden', g.note, g.score ?? -Infinity);
+      if (g && g.answer) this.add(g.answer, 'golden', g.note, GOLDEN_RANK[g.by] ? g.by : 'curated');
     }
     const tiers = def.tiers || {};
     for (const t of ['kindling', 'trailhead', 'backcountry', 'deepwoods']) {
@@ -59,33 +58,59 @@ class Category {
     }
   }
 
+  /** The tidied-up wording of the category (its own words are ignored in guesses, so they're refreshed too). */
+  setPrompt(prompt) {
+    if (!prompt || prompt === this.prompt) return;
+    this.prompt = prompt;
+    this.catWords = new Set([...this.catWords, ...categoryWords(prompt)]);
+    this._coreBuiltAt = -1;
+  }
+
   /**
-   * Offer an entry as the Golden Antler. It wins if it's nicher (lower score) than the
-   * current one and the current one hasn't been found yet. Returns true if it moved.
+   * Make an entry the Golden Antler: the one obscure-but-guessable answer on the trail. There is only ever one.
+   * It takes a better judge to overrule the current choice (handmade > Claude > automatic), and an antler
+   * somebody has already found stays where it is. Returns true if this entry is now golden.
    */
-  offerGolden(entry, score = -Infinity, note) {
-    if (!entry) return false;
+  offerGolden(entry, by = 'curated', note) {
+    if (!entry || entry.removed) return false;
     const cur = this.goldenEntry();
-    if (cur === entry) { if (score < this.goldenScore) this.goldenScore = score; if (note && !entry.note) entry.note = cleanText(note, 200); return false; }
-    if (Number.isFinite(score) && TIER_BY_KEY[entry.tier].rank < 2) return false; // too well-known to be the nichest
-    if (cur) {
-      if (!(score < this.goldenScore)) return false;
-      if (this.isClaimed?.(cur)) return false; // already found — the antler stays put
-      cur.tier = cur.prevTier && cur.prevTier !== 'golden' ? cur.prevTier : 'deepwoods';
+    const better = !cur || GOLDEN_RANK[by] > GOLDEN_RANK[this.goldenBy];
+    if (cur === entry) {
+      if (better) this.goldenBy = by;
+      if (note && (better || !entry.note)) entry.note = cleanText(note, 200);
+      return true;
     }
+    if (!better || this.isClaimed?.(entry) || (cur && this.isClaimed?.(cur))) return false;
+    if (cur) { cur.tier = cur.prevTier && cur.prevTier !== 'golden' ? cur.prevTier : 'deepwoods'; if (this.goldenBy === 'auto') cur.note = undefined; }
     entry.prevTier = entry.tier;
     entry.tier = 'golden';
-    this.goldenScore = score;
+    this.goldenBy = by;
     if (note) entry.note = cleanText(note, 200);
-    if (cur) this.onGoldenMove?.(entry, cur);
     return true;
   }
 
-  /** Add (or re-tier) an entry. Returns the entry or null. `score` only matters for golden offers. */
-  add(raw, tier, note, score) {
+  /** Strike answers out (an audit found they don't belong). Claimed answers and the antler stay. */
+  remove(set) {
+    const gone = new Set([...set].filter((e) => e && e.tier !== 'golden' && !this.isClaimed?.(e)));
+    if (!gone.size) return 0;
+    for (const e of gone) e.removed = true;
+    this.entries = this.entries.filter((e) => !gone.has(e));
+    for (const [k, e] of this.index) if (gone.has(e)) this.index.delete(k);
+    this._keys = this._keys.filter(([, e]) => !gone.has(e));
+    if (this._multi) this._multi = this._multi.filter(([, e]) => !gone.has(e));
+    for (const map of [this.squash, this.sorted, this.core, this.words, this.wordsPrimary, this.tails]) {
+      for (const [k, s] of map) { for (const e of gone) s.delete(e); if (!s.size) map.delete(k); }
+    }
+    for (const [k, arr] of this.phon) { const kept = arr.filter(([, e]) => !gone.has(e)); if (kept.length) this.phon.set(k, kept); else this.phon.delete(k); }
+    this._wordsBuiltAt = this._coreBuiltAt = -1;
+    return gone.size;
+  }
+
+  /** Add (or re-tier) an entry. Returns the entry or null. `by` only matters for the Golden Antler. */
+  add(raw, tier, note, by) {
     if (tier === 'golden') {
       const e = this.add(raw, 'deepwoods');
-      if (e) this.offerGolden(e, score ?? -Infinity, note);
+      if (e) this.offerGolden(e, by || 'curated', note);
       return e;
     }
     if (!TIER_BY_KEY[tier]) return null;
@@ -97,11 +122,8 @@ class Category {
     for (const k of keys) {
       const ex = this.index.get(k);
       if (ex) {
-        // the more common tier wins (keeps scoring fair). A generated golden that turns out
-        // to be common (another source says Kindling/Trailhead) loses the antler.
-        if (ex.tier === 'golden') {
-          if (Number.isFinite(this.goldenScore) && TIER_BY_KEY[tier].rank < 2 && !this.isClaimed?.(ex)) { ex.tier = tier; this.goldenScore = Infinity; }
-        } else if (TIER_BY_KEY[tier].rank < TIER_BY_KEY[ex.tier].rank) ex.tier = tier;
+        // the more common tier wins (keeps scoring fair); the antler keeps its place
+        if (ex.tier !== 'golden' && TIER_BY_KEY[tier].rank < TIER_BY_KEY[ex.tier].rank) ex.tier = tier;
         if (ex.prevTier && TIER_BY_KEY[tier].rank < TIER_BY_KEY[ex.prevTier].rank) ex.prevTier = tier;
         if (note && !ex.note) ex.note = cleanText(note, 200);
         for (const k2 of keys) if (!this.index.has(k2)) this._indexKey(k2, ex);
@@ -109,7 +131,7 @@ class Category {
         return ex;
       }
     }
-    const entry = { id: this.entries.length, name: parts[0], aliases: parts.slice(1, 9), tier, note: note ? cleanText(note, 200) : undefined };
+    const entry = { id: this._nextId++, name: parts[0], aliases: parts.slice(1, 9), tier, note: note ? cleanText(note, 200) : undefined };
     this.entries.push(entry);
     for (const k of keys) this._indexKey(k, entry);
     for (const part of parts) this._indexWords(part, entry);
@@ -158,7 +180,7 @@ class Category {
     this.core = new Map();
     for (const [w, entry] of this._multi || []) {
       const rest = w.filter((x) => !this.catWords.has(x));
-      if (rest.length && rest.length < w.length && rest.join('').length >= 4) addTo(this.core, rest.join(''), entry);
+      if (rest.length && rest.length < w.length && keyOf(rest).length >= 4) addTo(this.core, keyOf(rest), entry);
     }
     this._coreBuiltAt = sig;
   }
@@ -361,11 +383,11 @@ class Category {
     let golden = null;
     for (const e of this.entries) {
       const raw = [e.name, ...(e.aliases || [])].join('|');
-      if (e.tier === 'golden' && !golden) golden = { answer: raw, note: e.note || '', score: Number.isFinite(this.goldenScore) ? this.goldenScore : undefined };
+      if (e.tier === 'golden' && !golden) golden = { answer: raw, note: e.note || '', by: this.goldenBy || 'curated' };
       else tiers[e.tier === 'golden' ? 'deepwoods' : e.tier].push(raw);
     }
     const wd = this.wd ? { cls: this.wd.cls, clsLabel: this.wd.clsLabel, ent: this.wd.ent, prop: this.wd.prop, mode: this.wd.mode, occupation: this.wd.occupation, taxon: this.wd.taxon, cut: this.wd.cut } : undefined;
-    return { id: this.id, prompt: this.prompt, source: this.source, golden, tiers, wd, goldenScale: this.goldenScale || undefined };
+    return { id: this.id, prompt: this.prompt, source: this.source, golden, tiers, wd };
   }
 }
 
@@ -393,8 +415,8 @@ function sanitizeCategoryDef(def, i = 0) {
   const wd = w && /^Q\d+$/.test(w.cls) && (!w.ent || /^Q\d+$/.test(w.ent)) && (!w.prop || /^P\d+$/.test(w.prop))
     ? { cls: w.cls, clsLabel: cleanText(w.clsLabel || '', 60), ent: w.ent || null, prop: w.prop || null, mode: w.mode === 'subclass' ? 'subclass' : 'instance', occupation: !!w.occupation, taxon: !!w.taxon, cut: w.cut && typeof w.cut === 'object' ? { trailhead: +w.cut.trailhead || 0, backcountry: +w.cut.backcountry || 0, floor: +w.cut.floor || 0 } : undefined }
     : null;
-  if (golden && Number.isFinite(+def.golden?.score)) golden.score = +def.golden.score;
-  return { id: 'u-' + i + '-' + Math.random().toString(36).slice(2, 7), prompt, source: 'custom', golden, tiers, generated: !!def.generated, wd, goldenScale: ['pct', 'sl'].includes(def.goldenScale) ? def.goldenScale : null };
+  if (golden && GOLDEN_RANK[def.golden?.by]) golden.by = def.golden.by;
+  return { id: 'u-' + i + '-' + Math.random().toString(36).slice(2, 7), prompt, source: 'custom', golden, tiers, generated: !!def.generated, wd };
 }
 
 module.exports = { Category, sanitizeCategoryDef, TIER_KEYS, categoryWords };
