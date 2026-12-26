@@ -1,7 +1,9 @@
 // New Folder 5: app controller: connection, profile, screens, lobby.
 import { $, $$, esc, toast, store, copyText, bannerColor, isLight, closeAllModals } from './ui.js';
 import { sfx, audio } from './sfx.js';
-import { mascotSVG, camperSVG, mooseSVG, campfireSVG, stumpSVG } from './art.js';
+import { campfireSVG, stumpSVG } from './art.js';
+import { mascotSVG, camperSVG } from './critters.js';
+import { mooseSVG } from './moose.js';
 import { starsSVG, landscapeSVG, edgePinesSVG, grassSVG, tentSVG, lightsSVG, rackSVG, strollSVG, woodpileSVG, rucksackSVG, crossingSVG, markSVG, folderTentSVG } from './scene.js';
 import { installTextures } from './textures.js';
 import { installIcons, icon } from './icons.js';

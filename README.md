@@ -171,7 +171,8 @@ server/
   cosmetics.js   Trading Post catalog
   data/bank/     Campfire Classics (36 hand-built categories)
 public/          the browser side: index.html, css/, js/
-  js/scene.js, textures.js, art.js, icons.js   the camp, the wood and paper, the moose and campers
+  js/critters.js, moose.js                     the campers with their outfits and hats, and the moose
+  js/scene.js, textures.js, art.js, icons.js   the camp, the wood and paper, the campfire and stumps
   js/sfx.js      synthesized forest sounds
 scripts/selftest.js
 ```

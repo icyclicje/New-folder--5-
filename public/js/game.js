@@ -1,7 +1,9 @@
 // New Folder 5: the campsite game view.
 import { $, $$, esc, toast, modal, tierVar, bannerStyle, bannerColor } from './ui.js';
 import { sfx } from './sfx.js';
-import { mascotSVG, camperSVG, mooseSVG, stumpSVG } from './art.js';
+import { stumpSVG } from './art.js';
+import { mascotSVG, camperSVG } from './critters.js';
+import { mooseSVG } from './moose.js';
 import { TRACK, rackSVG, tokenSVG } from './scene.js';
 import { icon } from './icons.js';
 import { mooseFact, mooseLine } from './moosery.js';
@@ -221,7 +223,8 @@ export class GameView {
   /** Where each camper sits, as an angle: you at the bottom, everyone else clockwise from there. */
   angles(order) {
     const mine = Math.max(0, order.indexOf(this.me));
-    return new Map(order.map((pid, i) => [pid, Math.PI / 2 + ((i - mine) * 2 * Math.PI) / order.length]));
+    const spread = order.length === 6 ? 0.23 : 0; // six leaves two to a side, one right above the other: draw them apart
+    return new Map(order.map((pid, i) => { const a = Math.PI / 2 + ((i - mine) * 2 * Math.PI) / order.length; return [pid, a + spread * Math.sin(2 * a)]; }));
   }
 
   /** Fit the ring of stumps, and the fire inside it, to whatever room the clearing has right now. */
@@ -238,8 +241,8 @@ export class GameView {
       h = Math.max(...[...this.seatEls.values()].map((el) => el.offsetHeight)); hMine = mineEl.offsetHeight;
       top = pct(h * 0.58 + 38, ah); bottom = 100 - pct(hMine * 0.42 + 5, ah); // 38: room for a speech bubble
       // in a full ring on a short screen, one camper's hat would cover the points of the camper behind: sit smaller
-      const spare = ((bottom - top) / 100) * ah * 0.7 - h;
-      if (order.length < 7 || spare >= -4 || seatW <= 58) break;
+      const spare = ((bottom - top) / 100) * ah * (order.length === 6 ? 0.66 : 0.7) - h;
+      if (order.length < 6 || spare >= -4 || seatW <= 58) break;
       seatW = Math.max(58, Math.round(seatW + spare * 0.55));
     }
     arena.style.setProperty('--moose-w', Math.round(Math.max(88, Math.min(176, seatW * 1.5))) + 'px');
@@ -684,12 +687,17 @@ export class GameView {
       m.classList.toggle('danger', remaining < 3000 && !t.paused);
       m.classList.toggle('critical', remaining < 1200 && !t.paused);
     }
-    m.style.setProperty('--puff', puff.toFixed(3));
-    // chocolate brown at rest → flushed red when it's about to poof
-    const r = Math.round(154 + 101 * puff), gg = Math.round(100 - 8 * puff), b = Math.round(59 + 11 * puff);
-    m.style.setProperty('--moose-hi', `rgb(${r},${gg},${b})`);
-    m.style.setProperty('--moose-lo', `rgb(${Math.round(90 + 110 * puff)},${Math.round(54 - 14 * puff)},${Math.round(29 + puff)})`);
-    this.mooseTinted = true;
+    // each of these redraws the whole moose, so about 20 times a second is plenty
+    const now = performance.now();
+    if (!this.mooseTinted || now - (this.moosePaintedAt || 0) >= 48) {
+      this.moosePaintedAt = now;
+      m.style.setProperty('--puff', puff.toFixed(3));
+      // chocolate brown at rest → flushed red when it's about to poof
+      const r = Math.round(154 + 101 * puff), gg = Math.round(100 - 8 * puff), b = Math.round(59 + 11 * puff);
+      m.style.setProperty('--moose-hi', `rgb(${r},${gg},${b})`);
+      m.style.setProperty('--moose-lo', `rgb(${Math.round(90 + 110 * puff)},${Math.round(54 - 14 * puff)},${Math.round(29 + puff)})`);
+      this.mooseTinted = true;
+    }
     // ring on active seat
     for (const [pid, el] of this.seatEls) {
       const ring = el.querySelector('.ring');
@@ -732,7 +740,7 @@ export class GameView {
     const el = this.seatEls.get(pid);
     if (!el) return;
     el.classList.remove('cheer'); void el.offsetWidth; el.classList.add('cheer');
-    setTimeout(() => el.classList.remove('cheer'), 750);
+    setTimeout(() => el.classList.remove('cheer'), 1500); // the hop is over sooner, the happy face stays on a little
   }
 
   burst(x, y, n = 26, set = PARTICLES) {

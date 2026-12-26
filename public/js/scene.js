@@ -1,6 +1,6 @@
 // New Folder 5: the place: landscape, tents, signs, string lights, the logo and the Moose Token.
 // Style: a 1930s park poster at blue hour. Flat overlapping shapes, one warm light source low on the horizon,
-// lantern light close by. Characters are in art.js.
+// lantern light close by. Characters are in critters.js and moose.js.
 import { nid, f1, mix, lin, rad, ANTLER, antlerPair, campfireSVG } from './art.js';
 
 function rng(seed) { let s = seed; return () => ((s = (s * 9301 + 49297) % 233280) / 233280); }

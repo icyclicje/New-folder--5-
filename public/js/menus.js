@@ -1,7 +1,9 @@
 // New Folder 5: Trading Post, Antler Rack (leaderboard), How to Play, and the end-of-game podium.
 import { $$, esc, modal, toast, tierVar, bannerStyle, bannerColor, isSpecialBanner } from './ui.js';
 import { sfx } from './sfx.js';
-import { mascotSVG, camperSVG, stumpSVG, mooseSVG } from './art.js';
+import { stumpSVG } from './art.js';
+import { mascotSVG, camperSVG } from './critters.js';
+import { mooseSVG } from './moose.js';
 import { tokenSVG, rackSVG } from './scene.js';
 import { mooseFact } from './moosery.js';
 import { app } from './main.js';

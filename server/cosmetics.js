@@ -1,6 +1,6 @@
 'use strict';
 // Trading Post catalog — cosmetics unlocked by wins, Golden Antler finds, or rating.
-// Art for every id is drawn client-side in public/js/art.js.
+// Art for every id is drawn client-side in public/js/critters.js.
 
 const CATALOG = {
   mascot: [
